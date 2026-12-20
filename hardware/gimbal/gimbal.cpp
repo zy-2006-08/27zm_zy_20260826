@@ -160,20 +160,6 @@ namespace io
       tools::logger()->warn("[Gimbal] Failed to write serial: {}", e.what());
     }
   }
-//                     接收电控字节包
-  bool Gimbal::read(uint8_t * buffer, size_t size)
-  {
-    try
-    {
-      return serial_.read(buffer, size) == size;
-    }
-    catch (const std::exception & e)
-    {
-      tools::logger()->warn("[Gimbal] Failed to read serial: {}", e.what());
-      reconnect();
-      return false;
-    }
-  }
 //                    独立线程，一直接收电控发来的数据
   void Gimbal::read_thread()
   {
@@ -190,45 +176,31 @@ namespace io
         continue;
       }
 
-      // 1. 一次性读取完整的一帧数据（基于 GimbalToVision 结构体的大小）
-      if (!read(reinterpret_cast<uint8_t *>(&rx_data_), sizeof(rx_data_)))
+      // 串口库会等到读满或超时。只读当前帧还缺的字节，最多在最后一字节出一帧。
+      uint8_t bytes[sizeof(GimbalToVision)];
+      size_t count;
+      try
+      {
+        count = serial_.read(bytes, parser_.remaining());
+      }
+      catch (const std::exception & e)
+      {
+        tools::logger()->warn("[Gimbal] Failed to read serial: {}", e.what());
+        reconnect();
+        error_count++;
+        continue;
+      }
+      const auto t = std::chrono::steady_clock::now();
+      GimbalToVision frame;
+      bool complete = false;
+      for (size_t i = 0; i < count; ++i) complete = parser_.push(bytes[i], frame);
+      if (!complete)
       {
         error_count++;
         continue;
       }
 
-      // 2. 检查帧头是否正确
-      if (rx_data_.head[0] != 0x5a || rx_data_.head[1] != 0x53)
-      {
-        // 如果帧头不对，说明数据由于丢包等原因发生了错位（失步）
-        // 此时必须立刻清空底层的接收缓冲区，把残留的错位数据全部丢弃，以便下一次能读到全新的完整帧
-        try
-        {
-          serial_.flushInput();
-        }
-        catch (const std::exception & e)
-        {
-          tools::logger()->warn("[Gimbal] Failed to flush serial: {}", e.what());
-          reconnect();
-        }
-        error_count++;
-        // 可选：添加一条 debug 日志观察失步频率
-        // tools::logger()->debug("[Gimbal] 帧头错位，已清空缓冲区");
-        continue;
-      }
-
-      // 3. 记录成功接收到有效帧的时间戳
-      auto t = std::chrono::steady_clock::now();
-
-      // 4. 检查 CRC 校验和
-      if (!tools::check_crc16(reinterpret_cast<uint8_t *>(&rx_data_), sizeof(rx_data_)))
-      {
-        // tools::logger()->debug("[Gimbal] CRC16 check failed.");
-        error_count++;
-        continue;
-      }
-
-      Eigen::Quaterniond q_(rx_data_.q[0], rx_data_.q[1], rx_data_.q[2], rx_data_.q[3]);
+      Eigen::Quaterniond q_(frame.q[0], frame.q[1], frame.q[2], frame.q[3]);
       const double norm2 = q_.squaredNorm();
       if (!std::isfinite(norm2) || norm2 == 0) continue;
       auto ypr = tools::eulers(q_, 2, 1, 0);
@@ -261,16 +233,13 @@ namespace io
       state_.pitch = ypr_now[1] * 57.3;
 
       // 收到模，颜色，弹速
-      state_.mode = rx_data_.mode;
-      state_.enemy_color = !rx_data_.color;
-      state_.bullet_speed = rx_data_.bullet_speed;
-      state_.bullet_count = rx_data_.bullet_count;
+      state_.mode = frame.mode;
+      state_.enemy_color = !frame.color;
+      state_.bullet_speed = frame.bullet_speed;
+      state_.bullet_count = frame.bullet_count;
       state_.received_at = t;
       history_.push(t, q);
-      // rx_data_.mode = 2;
-      //
-
-      switch (rx_data_.mode)
+      switch (frame.mode)
       {
         case 0:
           mode_ = GimbalMode::IDLE;
@@ -289,7 +258,7 @@ namespace io
           break;
         default:
           mode_ = GimbalMode::IDLE;
-          tools::logger()->warn("[Gimbal] Invalid mode: {}", rx_data_.mode);
+          tools::logger()->warn("[Gimbal] Invalid mode: {}", frame.mode);
           break;
       }
     }
@@ -299,6 +268,7 @@ namespace io
 // 重连
   void Gimbal::reconnect()
   {
+    parser_.reset();
     {
       std::lock_guard<std::mutex> lock(mutex_);
       state_.received_at = {};

@@ -11,49 +11,11 @@
 #include <optional>
 
 #include "serial/serial.h"
+#include "GimbalFrameParser.hpp"
 #include "PoseHistory.hpp"
 
 namespace io
 {
-//                           电控发给算法的包
-  struct __attribute__((packed)) GimbalToVision
-  {
-    uint8_t head[2] = {0x5a, 0x53};  // 偏移 0，2字节：帧头。收包时校验，不对就 flushInput 重新同步（gimbal.cpp:267）
-    uint8_t mode;                    // 偏移 2，1字节：0: 空闲, 1: 自瞄, 2: 小符, 3: 大符, 4:开长焦  电控控制右键0，1
-                                     //               转成 GimbalMode 枚举，见 gimbal.cpp:321 的 switch
-    uint16_t color;                  // 偏移 3，2 字节：电控取反 CAN2 0x558 的 bit0；上游红蓝极性待核实。
-    float q[4];                      // 偏移 5，16字节：wxyz顺序。云台姿态四元数，即电控侧陀螺仪的姿态输出。
-                                     //               这是整条链路里最关键的输入：solver 靠它把相机坐标转到世界坐标。
-                                     //               用法见 gimbal.cpp:292，先转欧拉角再按 yaml 的轴映射重组
-    float bullet_speed;              // 偏移 21，4字节：弹速，单位 m/s。弹道解算的输入（trajectory）
-    uint16_t bullet_count;           // 偏移 25，2字节：子弹累计发送次数
-
-    // ★2026-09 修正: 这里原本在 bullet_count 和 crc16 之间还有两个字段
-    //     float gimbal_yaw;    // 偏移 27
-    //     float gimbal_pitch;  // 偏移 31
-    //   使结构体为 37 字节。但实测电控每帧只发 29 字节 —— 统计相邻帧头
-    //   5A 53 的间隔, 4799 次全是 29, 无一例外。
-    //
-    //   为什么必须改: gimbal.cpp:152 用 sizeof(rx_data_) 读串口。按 37 读时
-    //   每帧会多吞 8 字节(即下一帧的前 8 字节), 于是帧头校验失败、
-    //   flushInput 丢弃、再读又错位 —— 永远拼不出一个有效帧。
-    //   后果是旧版 Gimbal 构造函数末尾的 queue_.pop() 永久阻塞, 凡是要连云台的
-    //   程序(calibrate_input / capture / rb_auto_aim_debug)全部卡在启动阶段,
-    //   表面现象只是"没反应", 很难看出是协议长度不一致。
-    //
-    //   为什么可以删: 这两个字段本仓库从未读取(改动前已全工程 grep 确认)。
-    //   原注释也写明"yaw/pitch 实际由上面的 q[4] 反算而来(gimbal.cpp:309-311),
-    //   这两个原始字段读进来就没人再用"。
-    //
-    //   ⚠️ 若换了电控固件、对方改回发 37 字节, 这里要同步加回去,
-    //      否则会出现同样的错位症状。排查工具: tools/serial_monitor.py
-    //      它会报"杂散字节偏多", 并可用 --frame-len 37 对比验证。
-    uint16_t crc16;                  // 偏移 27，2字节：CRC16 校验。收包侧是真校验的，见 gimbal.cpp:282
-                                     //               check_crc16 失败则整帧丢弃。
-  };
-
-  static_assert(sizeof(GimbalToVision) == 29, "必须与电控实际发送的帧长一致, 见上方说明");
-  static_assert(sizeof(GimbalToVision) <= 64);
 //                      算法发给电控的包
   // 算法发给电控的包。总长 29 字节, 必须与电控 GetReceive_SP 严格一致。
   //
@@ -149,13 +111,12 @@ namespace io
     std::thread thread_;
     std::atomic<bool> quit_ = false;
     mutable std::mutex mutex_;
-    GimbalToVision rx_data_;
+    GimbalFrameParser parser_;
     sb_VisionToGimbal sb_tx_data_;
     GimbalMode mode_ = GimbalMode::IDLE;
     GimbalState state_{};
     PoseHistory history_;
     int gimbal_yaw2vision, gimbal_pitch2vision, gimbal_roll2vision;
-    bool read(uint8_t * buffer, size_t size);
     void read_thread();
     void reconnect();
   };

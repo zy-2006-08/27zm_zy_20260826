@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PlotJuggler 的替代品（mac 上没有 PlotJuggler 官方包）。
+PlotJuggler 的替代品，在小电脑的图形桌面运行。
 
 接收 tools::Plotter 通过 UDP 发到 127.0.0.1:9870 的 JSON，实时画曲线。
 
@@ -9,7 +9,7 @@ PlotJuggler 的替代品（mac 上没有 PlotJuggler 官方包）。
     .venv-plot/bin/python tools/plot_viewer.py w r x vx
 
     # 终端2
-    cd build && ./auto_aim_test
+    用 VS Code 的运行任务启动实机程序（已运行则无需重复启动）。
 
 不给参数时列出所有可用的字段名，方便你挑。
 """
@@ -19,9 +19,6 @@ import socket
 import sys
 from collections import deque
 
-import matplotlib
-
-matplotlib.use("macosx" if sys.platform == "darwin" else "TkAgg")
 import matplotlib.pyplot as plt
 
 PORT = 9870
@@ -30,7 +27,7 @@ WINDOW = 500  # 每条曲线保留多少个点
 
 def discover(sock):
     """没指定字段时，先收一包看看有哪些 key。"""
-    print(f"监听 udp://127.0.0.1:{PORT}，等待数据... （现在去另一个终端跑 ./auto_aim_test）")
+    print(f"监听 udp://127.0.0.1:{PORT}，等待实机程序的数据...")
     while True:
         raw, _ = sock.recvfrom(65536)
         try:

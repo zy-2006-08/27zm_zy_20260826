@@ -5,10 +5,10 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "(gdb) 启动",
+            "name": "(gdb) 标定工具（当前 calibration/*.cpp）",
             "type": "cppdbg",
             "request": "launch",
-            "program": "${workspaceFolder}/build/${fileBasenameNoExtension}",// 更改
+            "program": "${workspaceFolder}/build/${fileBasenameNoExtension}",
             "args": [],
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}/build",
@@ -23,7 +23,23 @@
                     "ignoreFailures": true
                 }
             ],
-            "preLaunchTask": "build",
+            "preLaunchTask": "build"
+        },
+        {
+            "name": "(gdb) 实车自瞄（固定启动 rb_auto_aim_debug）",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/rb_auto_aim_debug",
+            "cwd": "${workspaceFolder}/build",
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "为 gdb 启用整齐打印",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                }
+            ],
+            "preLaunchTask": "build rb_auto_aim_debug"
         }
     ]
 }

@@ -19,8 +19,8 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `自瞄代码导读.md` | 60KB，写给电控转算法的人。分 0-6 阶段，每阶段有可动手验证的项 |
-| `怎么编译运行.md` | 编译运行流程，含「为什么运行前必须 cd build」 |
+| `doc/自瞄代码导读.md` | 历史学习笔记，旧版离线流程不适用于当前分支 |
+| `doc/怎么编译运行.md` | Linux 小电脑、Remote-SSH 和快捷键 |
 | `readme.md` | 工程总览 |
 
 回答原理性问题时先看《自瞄代码导读》是否已覆盖，指向对应阶段，
@@ -31,6 +31,6 @@
 - 所有程序**必须先 `cd build` 再跑**，程序内部用 `../configs/xxx.yaml` 相对路径
 - 相机**独占访问**，同一时刻只能一个程序开着；冲突报 `-0x3ec`
 - 源文件增删或改了 `CMakeLists.txt` 后要重新 `cmake -S . -B build`，光 `make` 不够
-- 只有 `configs/calibration.yaml` 是生效的参数文件；`configs/tuning_result.yaml`
-  是给人抄的中间结果，程序不读
+- 实机 `src/RobotMain.cpp` 默认读 `configs/sb_long.yaml`，`capture`、`camera_tuning` 默认读
+  `configs/calibration.yaml`，`detect_test` 默认读 `configs/detect_test.yaml`。`configs/tuning_result.yaml` 只是手动转录用的中间结果。
 - 不擅自提交（`git commit`），除非明确要求

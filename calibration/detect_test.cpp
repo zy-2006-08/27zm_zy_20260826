@@ -6,28 +6,27 @@
 //
 //  为什么需要它（工程里原本没有这个组合）：
 //    · test_simple      接相机，但只显示原图，不跑识别
-//    · auto_aim_test    跑识别并画框，但读的是 assets 里录好的视频，不接相机
 //    · rb_auto_aim_debug 接相机、跑识别、画框，但它是上车主程序，
 //                       第 45 行 io::Gimbal 要连 C 板串口(/dev/ttyACM1)，
-//                       打不开就 exit(1)（见 io/gimbal/gimbal.cpp:31）。
+//                       打不开就 exit(1)（见 hardware/gimbal/gimbal.cpp:31）。
 //                       手上只有相机、没接 C 板时根本起不来。
-//    本程序 = test_simple 的相机 + auto_aim_test 的识别画框，去掉 C 板依赖。
+//    本程序只需要相机，可以直接看识别框，不依赖 C 板。
 //
 //  ⚠️ 只做 2D 识别，不做 3D 解算。
 //     算装甲板在世界系的位置需要云台姿态四元数（solver.set_R_gimbal2world），
 //     那个只能从 C 板拿。所以这里不构造 Solver / Tracker / Aimer，
-//     只显示「框在哪、认成几号、置信度多少」——也就是「能不能识别」本身。q
-//     要验证解算和跟踪，得接上 C 板跑 rb_auto_aim_debug，或用离线视频跑 auto_aim_test。
+//     只显示「框在哪、认成几号、置信度多少」——也就是「能不能识别」本身。
+//     要验证解算和跟踪，得接上 C 板跑 rb_auto_aim_debug。
 //
 //  ⚠️ 相机独占：本程序运行时 camera_tuning / test_simple 都开不了相机，反之亦然。
-//     用 Alt+M 启动时 scripts/run_current.sh 会自动清理占用进程。
+//     用 Alt+M 启动时 devTools/run_current.sh 会自动清理占用进程。
 //
-//  配置：默认读 ../configs/detect_test.yaml（demo.yaml 的识别参数 +
-//        calibration.yaml 的实机相机参数）。不能直接用 calibration.yaml ——
+//  配置：默认读 ../configs/detect_test.yaml（识别和相机参数）。
+//        不能直接用 calibration.yaml ——
 //        它没有 yolo_name/threshold 等识别参数，会抛 YAML TypedBadConversion。
 //
 //  用法：
-//    cd build && ./detect_test              # 默认传统CV（与上车一致）
+//    cd build && ./detect_test              # 默认传统CV
 //    cd build && ./detect_test -y           # 改用 YOLO 神经网络
 //    cd build && ./detect_test -y -m=yolo7  # 指定后端：yolov5/yolov8/yolo11/yolo7
 //                                           # yolo7 = 修正关键点排序的 v8，见 yolos/yolo7.hpp
@@ -36,10 +35,10 @@
 //  两条识别路径的区别（调参前必须搞清）：
 //    传统CV  二值化 -> 找轮廓 -> 筛灯条 -> 配对 -> 筛装甲板 -> 认数字
 //            受 configs 里 threshold / min_lightbar_* / max_*_ratio 等 10 个参数控制，
-//            这些就是调参时要动的旋钮。★上车跑的是这条。
+//            这些是传统 CV 路径的调参项。
 //    YOLO    神经网络直接框出装甲板，再送同一个数字分类器。
 //            只受 min_confidence 影响，改上面那些几何参数对它无效。
-//            离线测试 tests/auto_aim_test.cpp:85 走的是这条。
+//            实机入口 src/RobotMain.cpp 使用 YOLO，配置文件与本工具不同。
 // ============================================================================
 
 #include <fmt/core.h>
@@ -52,9 +51,9 @@
 #include <opencv2/opencv.hpp>
 #include <string>
 
-#include "io/camera.hpp"
-#include "tasks/auto_aim/detector.hpp"
-#include "tasks/auto_aim/yolo.hpp"
+#include "hardware/camera.hpp"
+#include "vision/detector.hpp"
+#include "vision/yolo.hpp"
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
 #include "tools/yaml.hpp"
@@ -102,7 +101,7 @@ constexpr int JPEG_QUALITY = 70;
 const std::string keys =
   "{help h usage ?  |                             | 输出命令行参数说明}"
   "{@config-path c  | ../configs/detect_test.yaml  | yaml配置文件路径 }"
-  "{yolo y         |                             | 用YOLO识别；不加则用传统CV（与上车一致）}"
+  "{yolo y         |                             | 用YOLO识别；不加则用传统CV}"
   "{model m        |                             | 覆盖yaml里的yolo_name：yolov5/yolov8/yolo11/yolo7}";
 
 int main(int argc, char * argv[])
@@ -113,11 +112,7 @@ int main(int argc, char * argv[])
     return 0;
   }
   auto config_path = cli.get<std::string>(0);
-  // 默认传统CV，因为上车主程序跑的就是它：
-  // src/rb_auto_aim_debug.cpp:178 调的是 detector.detect()，
-  // 那里的注释写明「★上场跑的是传统CV，不是 YOLO，上面构造的 yolo 对象从未被调用」。
-  // 而 configs 里那 10 个识别参数（threshold / min_lightbar_ratio / max_side_ratio ...）
-  // 全都只作用于传统CV。默认给 YOLO 会让人调参调半天发现"改了没反应"。
+  // 默认传统 CV 便于看几何参数的影响；实车主程序使用 YOLO。
   bool use_traditional = !cli.has("yolo");
 
   // -m 指定模型时，把 yaml 复制一份改掉 yolo_name 再用，避免手改配置文件。
@@ -161,7 +156,7 @@ int main(int argc, char * argv[])
   int frame_count = 0;
   int detected_frames = 0;  // 有识别到东西的帧数，用来算命中率
 
-  // ---- 复刻 tracker.cpp:326 的四态机 ----
+  // ---- 复刻 ArmorTracker.cpp:326 的四态机 ----
   // hit rate 是累计平均值，看不出漏检是「零散分布」还是「连续成片」，
   // 而这两者对上车的影响完全不同：
   //   零散漏 1~2 帧  temp_lost 兜住，云台照常跟
@@ -260,7 +255,7 @@ int main(int argc, char * argv[])
   // 状态机是字符串，而波形图只能画数字，所以映射成 0~3。
   // 数值大小刻意按「是否在瞄」排序，这样波形越高 = 越接近稳定跟踪：
   //   3 tracking    稳定跟上，Target 正常交给上层打
-  //   2 temp_lost   短暂丢失，还在用预测继续瞄（见 tracker.cpp 状态机）
+  //   2 temp_lost   短暂丢失，还在用预测继续瞄（见 ArmorTracker.cpp 状态机）
   //   1 detecting   正在攒连续命中帧，还没开始瞄
   //   0 lost        完全没跟上
   // 波形从 3 掉到 0 就是一次真丢跟踪，一眼能看出发生在第几帧。
@@ -305,7 +300,7 @@ int main(int argc, char * argv[])
     if (found) miss_streak = 0;
     else { miss_streak++; worst_miss = std::max(worst_miss, miss_streak); }
 
-    // 状态机（与 tracker.cpp:326 的 state_machine 同规则）
+    // 状态机（与 ArmorTracker.cpp:326 的 state_machine 同规则）
     if (tstate == "lost") {
       if (found) { tstate = "detecting"; detect_cnt = 1; }
     }
@@ -439,7 +434,7 @@ int main(int argc, char * argv[])
 
       if (draw_this_frame) {
         // armor.points 是 PnP 用的 4 个角点，顺序 {左上, 右上, 右下, 左下}
-        // （见 tasks/auto_aim/armor.hpp 的注释）。按这个顺序连线就是装甲板轮廓。
+        // （见 vision/armor.hpp 的注释）。按这个顺序连线就是装甲板轮廓。
         // 红蓝按识别出的颜色画，方便确认 get_color 判对没有。
         cv::Scalar box_color =
           (armor.color == auto_aim::Color::red) ? cv::Scalar(0, 0, 255) : cv::Scalar(255, 128, 0);
@@ -499,7 +494,7 @@ int main(int argc, char * argv[])
           140, {180, 180, 180}, 0.65, 2);
 
       // ---- 状态机行：这才是「云台到底瞄不瞄」的真实答案 ----
-      // tracking / temp_lost 才会把 Target 交给上层去打（见 tracker.cpp 状态机注释）
+      // tracking / temp_lost 才会把 Target 交给上层去打（见 ArmorTracker.cpp 状态机注释）
       cv::Scalar sc_color;
       std::string extra;
       if (tstate == "tracking") { sc_color = {0, 255, 0}; extra = "AIMING"; }

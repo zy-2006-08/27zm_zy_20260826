@@ -80,7 +80,7 @@
 |---|---|---|
 | `min_armor_ratio`、`max_armor_ratio`、`max_side_ratio`、`max_rectangular_error` | 只有整套传统识别才用，主程序走神经网络 | 程序启动要读，缺了会崩 |
 | `roi` | `use_roi` 是 false | 程序启动要读 |
-| `comming_angle` | 主程序读的是另一个名字 `low_speed_coming_angle`，yaml 里没写，用默认值 60 | 离线测试 `auto_aim_test` 要读 |
+| `comming_angle` | 主程序读的是另一个名字 `low_speed_coming_angle`，yaml 里没写，用默认值 60 | `vision/aimer.cpp` 会读 |
 | `decision_speed` | 下面两个延迟都是 0，它只是在两个 0 里挑一个 | 程序启动要读 |
 | `high_speed_delay_time`、`low_speed_delay_time` | 值是 0 | 程序启动要读 |
 | `fire_thresh` | 只有主程序没在用的另外两套打法用 | 程序启动要读 |
@@ -131,7 +131,7 @@
 - 每个参数都在代码里查过谁读、怎么读。用 `tools::read` 读的，缺了程序直接退出；写成 `yaml["x"] ? ... : 默认值` 的，缺了就用默认值。
 - 主程序用到的模块里，必须有的 72 个参数都还在。
 - 用 `replay_dump` 拿 10 份实车日志（9-27 到 10-06），改前、改后各跑一遍。103 万个规划周期里，输出的 yaw、pitch、开火信号逐行完全一样。
-- 用 `auto_aim_test` 离线跑 300 帧视频：识别、解算、跟踪模块用新 yaml 都能正常启动。
+- 旧版曾用 300 帧视频验证各模块能启动。这个结果不代表当前分支已经通过实机验证。
 - 没验证到的：相机和串口，因为验证用的电脑没接这两样。这两块的参数这次一个都没动，只注释了没人读的 `vid_pid`。
 
 ## 怎么恢复

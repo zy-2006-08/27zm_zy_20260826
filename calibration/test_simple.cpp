@@ -4,7 +4,7 @@
 #include <opencv2/opencv.hpp>
 #include <thread>  // 添加：支持 std::this_thread
 
-#include "io/camera.hpp"
+#include "hardware/camera.hpp"
 
 int main()
 {

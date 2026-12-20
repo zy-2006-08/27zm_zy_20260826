@@ -57,7 +57,7 @@ description: RM 视觉自瞄工程的协作方式。用户是电控（STM32/C/�
 他会问"我调的合格吗"。**不能凭通用常识回答。** 必须先去代码和历史配置里找判据。
 
 真实案例（务必引以为戒）：曾按摄影常识告诉他"亮度目标 100-130、过曝 <1%"，
-让他白折腾了两轮。正确判据在 `tasks/auto_aim/detector.cpp` 的 `cv::threshold` 那行（当前第 64 行，
+让他白折腾了两轮。传统识别的判据在 `vision/detector.cpp` 的 `cv::threshold` 那行（旧版第 64 行，
 行号会漂，以函数名为准）：
 
 ```cpp
@@ -66,7 +66,7 @@ cv::threshold(gray_img, binary_img, threshold_, 255, cv::THRESH_BINARY);
 
 检测器只看灰度 > `threshold`(150) 的像素。装甲板灯条自发光，压低曝光后
 灯条仍亮而环境被压黑——**画面整体偏暗（亮度 40~60）才是目标状态**。
-再看 `configs/demo.yaml` / `sb_long.yaml`，队里上车实际用的是
+再看历史版本的配置，队里当时上车用的是
 `exposure_us: 4000, gain: 0.4~0.5`，和"好看的亮度"差一个数量级。
 
 **先 grep 代码 + 看历史配置，再下判断。**
@@ -79,30 +79,31 @@ cv::threshold(gray_img, binary_img, threshold_, 255, cv::THRESH_BINARY);
 - SDK 库 `/lib/libgxiapi.so` 已装；`libdximageproc` **没装**，要转 Bayer 用 OpenCV 的 `cvtColor`
 - **独占访问**：同一时刻只能一个程序开着。冲突时报 `-0x3ec`（`GX_STATUS_INVALID_ACCESS`）
 - 杀掉占用进程后**必须等内核回收 USB 句柄**，立刻重开照样报 `-0x3ec`
-- 曝光只在 `io/daheng/daheng.cpp` 的 `initialize_camera` 里设一次，**运行期改不了**。所以调参工具直接调 SDK，绕过 `io::Camera`
+- 曝光只在 `hardware/daheng/daheng.cpp` 的 `initialize_camera` 里设一次，**运行期改不了**。所以调参工具直接调 SDK，绕过 `io::Camera`
 - 上位机（GxViewer）改的是相机易失状态，`user_set_default = 0` 意味着断电就丢。**最终一定要落到 yaml**
 
 ### 参数存放
 
 | 文件 | 作用 |
 | --- | --- |
-| `configs/calibration.yaml` | 唯一生效的地方。程序启动时读它去设相机 |
+| `configs/calibration.yaml` | 标定采集和调参工具的默认配置 |
 | `configs/tuning_result.yaml` | `camera_tuning` 按 `p` 存的结果，**程序不读**，供人工抄写。已在 `.gitignore` |
-| `configs/demo.yaml`、`sb_long.yaml` | 跑离线视频用，含 detector 的 `threshold` 等参数 |
+| `configs/sb_long.yaml` | 实机主程序 `src/RobotMain.cpp` 默认使用的配置，包括相机参数 |
+| `configs/detect_test.yaml` | 接相机做识别测试的默认配置 |
 
 `calibration.yaml` 里有 5 段相机配置（4 段注释掉），还夹着标定矩阵和大量中文注释。
 **不要让程序自动改这个文件**，容易改错位置且不易发现。
 
 ### 编译运行
 
-- 一个 CMake 工程，10 个可执行文件（`add_executable` 见根 `CMakeLists.txt`）
+- 通过 Remote-SSH 打开 Linux 小电脑上的仓库，编译和运行都在远端。程序清单见根 `CMakeLists.txt` 的 `add_executable`。
 - **必须先 `cd build` 再跑**：程序内部用 `../configs/xxx.yaml` 相对路径
-- Alt+, 编译 / Alt+N 运行 / Alt+M 编译+运行，**跟着当前打开的文件走**（`scripts/build_current.sh`、`scripts/run_current.sh` 从 CMakeLists 现解析映射）
+- Alt+, 编译 / Alt+N 运行 / Alt+M 编译+运行，**跟着当前打开的文件走**（共同映射见 `devTools/current_target.sh`）
 - 源文件增删或改了 CMakeLists 后要 `cmake -S . -B build` 重新配置，光 `make` 不够
 
 ### 小电脑（SSH 主机 `xiaodiannao`）
 
-- 工程在 `~/RM27_zimiao/27zm_zy_20260826`
+- 不要假定远端工程路径或分支，在远程工作区用 `git rev-parse --show-toplevel` 和 `git branch --show-current` 确认。
 - GUI 程序需要 `export DISPLAY=:0`；GNOME 跑 Wayland，认证文件是 `/run/user/1000/.mutter-Xwaylandauth.*`
 - 窗口弹在小电脑接的显示器上（DP-2），**SSH 这边看不到**
 - `/tmp` 重启会被清空，工具和脚本要放进仓库

@@ -4,16 +4,16 @@
 # ============================================================================
 #
 #  为什么需要：
-#  io/CMakeLists.txt 最后一行链接了 gxiapi，但这个库【不在仓库内】——
-#  io/daheng/ 下只有源码和厂商头文件，没有 lib/ 目录。真库要去大恒官网
-#  下载 Galaxy SDK 全局安装（见 io/CMakeLists.txt 里那段说明）。
+#  hardware/CMakeLists.txt 最后一行链接了 gxiapi，但这个库【不在仓库内】——
+#  hardware/daheng/ 下只有源码和厂商头文件，没有 lib/ 目录。真库要去大恒官网
+#  下载 Galaxy SDK 全局安装（见 hardware/CMakeLists.txt 里那段说明）。
 #
 #  而且它不是可选项：camera.cpp 的 DahengCamera::initSDK() 无条件调用，
 #  无论 YAML 里选哪个品牌的相机都要链上。缺了的失败方式很坑 ——
 #  cmake 能过、每个 .cpp 都能编过，只有最后一步链接报 "cannot find -lgxiapi"，
 #  也就是等十几分钟之后在最后一秒失败。
 #
-#  容器里跑的是 auto_aim_test（读录像离线测试），根本不碰真相机，
+#  容器只做编译检查，不使用真实相机，
 #  所以这里生成一个函数全部返回错误码的占位库，让链接能过。
 #  这和 WSL 环境里的做法一致（见 怎么编译运行.md 最后一节的说明）。
 #
@@ -21,7 +21,7 @@
 # ============================================================================
 set -e
 
-HEADER_DIR=/workspace/io/daheng/include
+HEADER_DIR=/workspace/hardware/daheng/include
 OUT_DIR=/usr/local/lib
 SRC=/tmp/daheng_stub.c
 

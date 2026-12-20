@@ -77,7 +77,7 @@ outpost_max_temp_lost_count: 75
 # pitch_offset: 0
 yaw_offset: -0.45 # degree 
 pitch_offset: 1.2 # degree 2.7
-comming_angle: 60 # degree  【不起作用】主程序不读(用代码默认值 60); 离线测试 auto_aim_test 要读, 别注释
+comming_angle: 60 # degree，保留给 vision/aimer.cpp 读取
 leaving_angle: 20 # degree
 decision_speed: 8 # rad/  【不起作用】下面两个延迟都是 0, 它只是在两个 0 里挑一个; 程序启动要读, 别注释
 spin_select_tau: 0.6 # s 快慢判定低通时间常数
@@ -97,7 +97,7 @@ far_pitch_offset: 1.2
 # target.predict(bullet_traj.fly_time), 2.5m/24.4m/s 约 0.10s。激光没有飞行时间,
 # 这份提前量会让激光按"转速 x 0.1s"打在来板一侧(3rad/s 约 16 度, 5rad/s 约 30 度)。
 # laser_mode: true  -> 不预测 fly_time、pitch 不补重力、开火判定预测 +laser_latency
-# laser_latency     -> 拍照到激光点亮的总延迟(曝光/传输/串口/电控), 用 scripts/fireprobe_stats.py 标定
+# laser_latency     -> 拍照到激光点亮的总延迟(曝光/传输/串口/电控), 用 devTools/fireprobe_stats.py 标定
 laser_mode: true
 # laser_mode: false
 laser_pitch_mode: 1 # 0直线激光 pitch, 1真实弹道 pitch, 2直线+pitch_offset

@@ -12,10 +12,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ---------------------------------------------------------------------------
 # compile_commands.json（clangd 的编译数据库）
-# 在这里开而不是只靠 make.sh 传 -D：scripts/build_current.sh 在 build/ 未配置时
+# 在这里开而不是只靠 make.sh 传 -D：devTools/build_current.sh 在 build/ 未配置时
 # 会自己跑一次 cmake，那条路径没带 -DCMAKE_EXPORT_COMPILE_COMMANDS，
 # 于是首次用 Alt+, 配置出来的 build/ 里没有 DB，clangd 只能用 .clangd 的兜底
-# 参数，工程内部的 #include "tasks/..." 全部解析失败 —— 满屏假红线。
+# 参数，工程内部的 #include "vision/..." 全部解析失败 —— 满屏假红线。
 # 写在 CMakeLists 里，make.sh 和 build_current.sh 两条路径都覆盖。
 # ---------------------------------------------------------------------------
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -81,42 +81,35 @@ endif()
 #   1) EIGEN3_INCLUDE_DIR   -> #include <Eigen/Dense>
 #   2) OpenCV_INCLUDE_DIRS  -> #include <opencv2/opencv.hpp>
 #   3) PROJECT_SOURCE_DIR   -> 全工程都用「工程根目录相对路径」写 include，
-#                              例如 #include "tasks/auto_aim/tracker.hpp"、
-#                              #include "io/camera.hpp"、#include "tools/yaml.hpp"。
+#                              例如 #include "vision/ArmorTracker.hpp"、
+#                              #include "hardware/camera.hpp"、#include "tools/yaml.hpp"。
 #                              删掉这行，整个项目一个文件都编不过。
-#   4) io/serial/include    -> io/gimbal/gimbal.hpp 里 #include "serial/serial.h"，
-#                              用的是内置(vendored)串口库 io/serial/。
+#   4) hardware/serial/include    -> hardware/gimbal/gimbal.hpp 里 #include "serial/serial.h"，
+#                              用的是内置(vendored)串口库 hardware/serial/。
 # 注意：这些是根作用域的设置，子目录会继承。tools/ 子工程自身不声明任何依赖，
 # 完全依赖这里的 find_package + include_directories 状态，所以四行都不能省。
 # ---------------------------------------------------------------------------
 include_directories(${EIGEN3_INCLUDE_DIR})
 include_directories(${OpenCV_INCLUDE_DIRS})
 include_directories(${PROJECT_SOURCE_DIR})
-include_directories(${PROJECT_SOURCE_DIR}/io/serial/include)
+include_directories(${PROJECT_SOURCE_DIR}/hardware/serial/include)
 
 # ---------------------------------------------------------------------------
 # 子模块 / Sub-projects
 #   tools          工具层：数学、滤波、弹道、日志、YAML 解析
-#   io             硬件抽象层：相机、云台、串口
-#   tasks/auto_aim 功能层：装甲板识别、解算、跟踪、火控
+#   hardware       硬件抽象层：相机、云台、串口（库名保留 io）
+#   vision         功能层：装甲板识别、解算、跟踪、火控
 # ---------------------------------------------------------------------------
 add_subdirectory(tools)
-add_subdirectory(io)
-add_subdirectory(tasks/auto_aim)
+add_subdirectory(hardware)
+add_subdirectory(vision)
 
 # ---------------------------------------------------------------------------
 # 应用程序 / Application
 # 上车调试用的自瞄主程序
 # ---------------------------------------------------------------------------
-add_executable(rb_auto_aim_debug src/rb_auto_aim_debug.cpp)
+add_executable(rb_auto_aim_debug src/RobotMain.cpp)
 target_link_libraries(rb_auto_aim_debug ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
-
-# ---------------------------------------------------------------------------
-# 测试程序 / Test
-# 用录制视频离线跑整条自瞄链路，不需要接相机和云台
-# ---------------------------------------------------------------------------
-add_executable(auto_aim_test tests/auto_aim_test.cpp)
-target_link_libraries(auto_aim_test ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
 
 # ---------------------------------------------------------------------------
 # 标定程序 / Calibration
@@ -125,7 +118,6 @@ target_link_libraries(auto_aim_test ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim to
 #   calibrate_camera             相机内参标定
 #   calibrate_handeye            手眼标定
 #   calibrate_robotworld_handeye 手眼标定（同时求标定板位置）
-#   split_video                  视频抽帧
 #   test_simple                  重投影简单验证
 #   camera_tuning                相机调参助手（实时看清晰度/亮度，调曝光增益）
 #   detect_test                  相机识别测试（接相机跑识别，识别到就画框）
@@ -146,9 +138,6 @@ target_link_libraries(calibrate_handeye ${OpenCV_LIBS} fmt::fmt yaml-cpp tools)
 add_executable(calibrate_robotworld_handeye calibration/calibrate_robotworld_handeye.cpp)
 target_link_libraries(calibrate_robotworld_handeye ${OpenCV_LIBS} fmt::fmt yaml-cpp tools)
 
-add_executable(split_video calibration/split_video.cpp)
-target_link_libraries(split_video ${OpenCV_LIBS} fmt::fmt tools)
-
 add_executable(test_simple calibration/test_simple.cpp)
 target_link_libraries(test_simple ${OpenCV_LIBS} fmt::fmt yaml-cpp tools io)
 
@@ -164,10 +153,10 @@ target_link_libraries(test_simple ${OpenCV_LIBS} fmt::fmt yaml-cpp tools io)
 # 变成了硬依赖，而本程序需要在只装了一家 SDK 的机器上也能用。
 add_executable(camera_tuning calibration/camera_tuning.cpp)
 
-# 大恒头文件 GxIAPI.h 在仓库 io/daheng/include 里。本目标不链接 io，
+# 大恒头文件 GxIAPI.h 在仓库 hardware/daheng/include 里。本目标不链接 io，
 # 拿不到 io 的 PUBLIC include 路径，所以要单独加，否则报 "GxIAPI.h: No such file"。
 # x86 小电脑能编过只是因为 Galaxy SDK 碰巧把头文件装进了系统目录。
-target_include_directories(camera_tuning PRIVATE ${PROJECT_SOURCE_DIR}/io/daheng/include)
+target_include_directories(camera_tuning PRIVATE ${PROJECT_SOURCE_DIR}/hardware/daheng/include)
 
 # 海康头文件与库：优先系统安装的 /opt/MVS，回落到仓库内。
 # 与上面 hik_grab 的处理保持一致。
@@ -177,11 +166,11 @@ if(EXISTS "/opt/MVS/include/MvCameraControl.h")
     set_target_properties(camera_tuning PROPERTIES INSTALL_RPATH "${MVS_LIB_DIR}"
                                                    BUILD_WITH_INSTALL_RPATH TRUE)
 else()
-    target_include_directories(camera_tuning PRIVATE ${PROJECT_SOURCE_DIR}/io/hikrobot/include)
+    target_include_directories(camera_tuning PRIVATE ${PROJECT_SOURCE_DIR}/hardware/hikrobot/include)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
-        target_link_directories(camera_tuning PRIVATE ${PROJECT_SOURCE_DIR}/io/hikrobot/lib/amd64)
+        target_link_directories(camera_tuning PRIVATE ${PROJECT_SOURCE_DIR}/hardware/hikrobot/lib/amd64)
     elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-        target_link_directories(camera_tuning PRIVATE ${PROJECT_SOURCE_DIR}/io/hikrobot/lib/arm64)
+        target_link_directories(camera_tuning PRIVATE ${PROJECT_SOURCE_DIR}/hardware/hikrobot/lib/arm64)
     endif()
 endif()
 
@@ -196,8 +185,8 @@ target_link_libraries(camera_tuning ${OpenCV_LIBS} fmt::fmt yaml-cpp tools gxiap
 #   就必须同时装好大恒 SDK; 而本工具的用途正是"在只有海康相机的机器上验证出图",
 #   不该被大恒的系统级依赖绑住。同理也不链 auto_aim, 避免拖进 OpenVINO 和权重。
 #
-# 库来源与 io/CMakeLists.txt 保持一致: 优先用系统安装的 /opt/MVS,
-# 没装则回落到仓库内 io/hikrobot/lib/<arch>。
+# 库来源与 hardware/CMakeLists.txt 保持一致: 优先用系统安装的 /opt/MVS,
+# 没装则回落到仓库内 hardware/hikrobot/lib/<arch>。
 # 注意仓库内那份只有主库 libMvCameraControl.so, 缺 libMvUsb3vTL.so 等传输层插件,
 # 单靠它枚举会返回 0x80000006, 所以 /opt/MVS 实际上是必需的, 详见源码末尾说明。
 add_executable(hik_grab calibration/hik_grab.cpp)
@@ -209,11 +198,11 @@ if(EXISTS "/opt/MVS/include/MvCameraControl.h")
                                               BUILD_WITH_INSTALL_RPATH TRUE)
     message(STATUS "-------------------- hik_grab: 使用 /opt/MVS --------------------")
 else()
-    target_include_directories(hik_grab PRIVATE ${PROJECT_SOURCE_DIR}/io/hikrobot/include)
+    target_include_directories(hik_grab PRIVATE ${PROJECT_SOURCE_DIR}/hardware/hikrobot/include)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
-        target_link_directories(hik_grab PRIVATE ${PROJECT_SOURCE_DIR}/io/hikrobot/lib/amd64)
+        target_link_directories(hik_grab PRIVATE ${PROJECT_SOURCE_DIR}/hardware/hikrobot/lib/amd64)
     elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-        target_link_directories(hik_grab PRIVATE ${PROJECT_SOURCE_DIR}/io/hikrobot/lib/arm64)
+        target_link_directories(hik_grab PRIVATE ${PROJECT_SOURCE_DIR}/hardware/hikrobot/lib/arm64)
     else()
         message(FATAL_ERROR "Unsupported architecture: ${CMAKE_SYSTEM_PROCESSOR}!")
     endif()
@@ -298,9 +287,7 @@ if(WITH_RERUN)
     endif()
 endif()
 
-# detect_test = test_simple 的相机 + auto_aim_test 的识别画框。
-# 工程原本没有「接相机 + 跑识别」的组合：test_simple 不识别，
-# auto_aim_test 读录像不接相机，rb_auto_aim_debug 要连 C 板串口否则 exit(1)。
+# detect_test 用相机做识别画框，不依赖 C 板串口。
 # 链接 auto_aim 拿 YOLO/Detector，链接 io 拿相机。
 add_executable(detect_test calibration/detect_test.cpp)
 target_link_libraries(detect_test ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
@@ -311,6 +298,3 @@ if(RERUN_AVAILABLE)
     target_link_libraries(detect_test rerun_sdk)
     target_compile_definitions(detect_test PRIVATE USE_RERUN)
 endif()
-
-add_executable(replay_dump tests/replay_dump.cpp)
-target_link_libraries(replay_dump ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)

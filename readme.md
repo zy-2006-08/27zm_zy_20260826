@@ -1,6 +1,6 @@
 # 步兵装甲板自瞄
 
-新手向说明。照着从上往下做，命令都可以直接复制粘贴。
+日常调车先看 [Mac 通过 Remote-SSH 操作 Linux 小电脑](doc/怎么编译运行.md)。新装小电脑看第 3 节。
 
 ## 1. 这个仓库是什么
 
@@ -8,7 +8,14 @@
 
 工业相机取图 → 神经网络找装甲板 → PnP 解算出位置 → 卡尔曼滤波跟踪 → 弹道解算 → 算出 yaw / pitch 和开火指令 → 串口发给电控 C 板。
 
-上场跑的只有一个程序：`rb_auto_aim_debug`。其余 8 个可执行文件都是围着它转的工具（离线测试、相机标定、视频抽帧）。
+主程序的**源码**是 `src/RobotMain.cpp`，编译出的**程序**仍叫 `rb_auto_aim_debug`，原来的开机启动命令不用改。
+
+| 旧文件名 | 现在打开哪个文件 | 主要看什么 |
+| --- | --- | --- |
+| `rb_auto_aim_debug.cpp` | [src/RobotMain.cpp](src/RobotMain.cpp) | 程序从哪开始，相机、串口和两个线程怎么配合 |
+| `tracker.cpp` | [vision/ArmorTracker.cpp](vision/ArmorTracker.cpp) | 这一帧看到的装甲板是不是之前跟踪的目标 |
+| `target.cpp` | [vision/TargetMotion.cpp](vision/TargetMotion.cpp) | 目标的位置、速度和转动状态 |
+| `planner.cpp` | [vision/planner/AimPlanner.cpp](vision/planner/AimPlanner.cpp) | 根据目标状态计算云台指令和决策 |
 
 范围界定，看清楚可以省很多时间：
 
@@ -17,15 +24,15 @@
 - 不含哨兵全向感知，也不含英雄、无人机的专用逻辑；
 - 不依赖任何机器人中间件框架，就是一个普通的 CMake 工程。
 
-推理后端固定用 OpenVINO（Intel 的 CPU / iGPU 推理库），权重在 `assets/` 下已经放好。
+工程需要 OpenVINO，Jetson 上还可选用 TensorRT。权重在 `assets/` 下。
 
 ## 2. 只能在 Linux 上编译
 
 x86_64（各种 NUC）或 aarch64（Jetson Orin Nano 之类）。Windows 上编译不过去，不是配置问题，是三条硬性原因：
 
-1. **相机 SDK 只有 Linux 的 `.so`。** 海康的 `libMvCameraControl.so` 放在 `io/hikrobot/lib/amd64` 和 `io/hikrobot/lib/arm64`，都是 ELF 动态库；大恒的 `libgxiapi.so` 要装系统级 SDK，同样只有 Linux 版。
-2. **代码里直接用了 Linux 内核头文件。** `io/cboard.hpp` 包含 `io/socketcan.hpp`，后者 `#include <linux/can.h>`；`tools/plotter.cpp` 用的是 POSIX socket（`<arpa/inet.h>`、`<sys/socket.h>`、`<unistd.h>`）。
-3. **CPU 架构是硬编码检查的。** `io/CMakeLists.txt` 只认 `x86_64` 和 `aarch64`，其它架构直接 `FATAL_ERROR` 停下，不会给你留一堆看不懂的链接错误。
+1. **相机 SDK 链接 Linux 的 `.so`。** 海康的 `libMvCameraControl.so` 在 `hardware/hikrobot/lib/amd64` 和 `hardware/hikrobot/lib/arm64`；大恒的 `libgxiapi.so` 要装系统级 SDK。
+2. **代码直接用了 Linux 内核头文件。** 例如 `hardware/socketcan.hpp` 中的 `<linux/can.h>`。
+3. **CPU 架构有检查。** 具体见 `hardware/CMakeLists.txt`。
 
 另外 OpenVINO 默认按装在 `/opt/intel` 下找，这个路径也是 Linux 的习惯。
 
@@ -75,7 +82,7 @@ sudo apt install -y \
 
 ### 3.2 大恒 Galaxy SDK（apt 装不了，必须手装）
 
-链接库 `libgxiapi.so` **不在本仓库里**。`io/daheng/` 下只有源码和厂商头文件，没有 `lib/` 目录，所以这个 `.so` 只能靠系统级安装提供。
+链接库 `libgxiapi.so` **不在本仓库里**。`hardware/daheng/` 下只有源码和厂商头文件，没有 `lib/` 目录，所以这个 `.so` 只能靠系统级安装提供。
 
 去大恒官网 <https://www.daheng-imaging.com/>，下载中心 -> 软件下载 -> `Galaxy_Linux_CN-EN_32bits/64bits`，解压 tar.gz，然后：
 
@@ -89,7 +96,7 @@ sudo ./Galaxy_camera.run
 两点要记住：
 
 - **不装的失败方式特别坑。** cmake 配置能过，每个 `.cpp` 都能编过，只有最后一步链接会报 `cannot find -lgxiapi`。也就是忙活十来分钟，在最后一秒才失败。
-- **哪怕你用的是海康相机，这个也躲不掉。** `io/camera.cpp` 里 `DahengCamera::initSDK()` 是无条件调用的，YAML 里选哪个品牌都要链上它。海康那边相反，`.so` 已经随仓库放好，不用额外装。
+- **用海康相机也需要链接大恒 SDK。** 见 `hardware/CMakeLists.txt`。海康优先使用系统安装的 MVS，仓库也提供了主库。
 
 ### 3.3 OpenVINO 2024.6.0
 
@@ -126,7 +133,7 @@ export LD_LIBRARY_PATH=/usr/lib/openvino-2024.6.0:$LD_LIBRARY_PATH
 bash make.sh
 ```
 
-`make.sh` 就干两件事，你也可以手敲：
+`make.sh` 会配置、编译并链接编译数据库。只想手动配置和编译时：
 
 ```bash
 cmake -B build
@@ -154,7 +161,7 @@ cmake -B build -DOpenVINO_DIR=/usr/lib/cmake/openvino2024.6.0
 
 工程里做了 `if(NOT DEFINED ...)` 的保护，你设了就用你的，没设才回退到 `/opt/intel/openvino_2024.6.0/runtime/cmake`。
 
-VS Code 用户：`make.sh` 也是默认构建任务，按 F5 会先构建再启动调试，工作目录已经设成 `build/`。
+VS Code 默认只编译当前文件对应的目标。`rebuild` 任务会运行 `bash make.sh`。F5 调试前先确认选中的是标定工具还是实车程序。
 
 ## 5. 运行
 
@@ -162,7 +169,7 @@ VS Code 用户：`make.sh` 也是默认构建任务，按 F5 会先构建再启�
 
 **所有程序都必须在 `build/` 目录里运行。**
 
-代码里的配置和素材路径全是 `../` 开头的相对路径（比如 `../configs/sb_long.yaml`、`../assets/demo/demo`）。在仓库根目录敲 `./build/rb_auto_aim_debug` 会因为找不到 yaml 而失败。正确姿势：
+配置和模型使用 `../configs/`、`../assets/` 这样的相对路径。下面的命令会启动实车程序，连接相机和 C 板：
 
 ```bash
 cd build
@@ -171,28 +178,26 @@ cd build
 
 配置文件路径是位置参数，不写就用各程序自己的默认值（下面括号里标了）。
 
-### 9 个可执行文件
+### 10 个可执行文件
 
 | 程序 | 干什么 |
 | --- | --- |
 | `rb_auto_aim_debug` | 上场 / 调试主程序：接相机 + 串口，跑完整自瞄链路并 imshow 显示（默认 `../configs/sb_long.yaml`） |
-| `auto_aim_test` | 拿录好的视频离线跑同一条链路，不需要相机和云台（默认 `../configs/demo.yaml`，素材 `../assets/demo/demo`） |
+| `detect_test` | 接相机看识别框，不需要 C 板。默认读 `../configs/detect_test.yaml` |
+| `camera_tuning` | 调相机曝光、增益等参数 |
+| `hik_grab` | 海康相机采图检查 |
 | `capture` | 标定数据采集：遥控云台拍照，同时存下每张图对应的四元数 |
 | `calibrate_input` | 标定数据的交互式检查与录入，挑掉角点没识别好的图 |
 | `calibrate_camera` | 相机内参标定，读采集好的图片输出内参和畸变系数 |
 | `calibrate_handeye` | 手眼标定（标定板位姿固定），算出相机相对云台的安装偏角 |
 | `calibrate_robotworld_handeye` | 手眼标定的另一种解法，同时把标定板位置也解出来 |
-| `split_video` | 视频抽帧 / 裁剪，按帧下标区间把 avi + txt 切成一段 |
 | `test_simple` | 最小相机测试：只开相机连续 imshow，用来确认相机能出图、调焦 |
 
-跑法举例：
+只看相机画面，不接 C 板（从仓库根目录开始）：
 
 ```bash
 cd build
-./auto_aim_test
-./auto_aim_test ../assets/demo/demo -c ../configs/demo.yaml
 ./test_simple
-./capture ../configs/calibration.yaml
 ```
 
 标定程序默认读写 `../assets/img_with_q`，这个目录仓库里没有，第一次用先在仓库根目录建好：
@@ -217,37 +222,29 @@ sudo apt install -y plotjuggler
 
 打开 PlotJuggler，选 UDP Server，端口 9870，数据格式选 JSON，再启动自瞄程序就能看到曲线。不装也不影响程序跑，只是没图看。
 
-## 6. WSL 里能做什么，不能做什么
+## 6. 远程调车
 
-**在 WSL 里只能编译和跑离线视频测试（`auto_aim_test`）。接真相机必须用真机 Ubuntu。**
-
-- **能编译。** WSL2 是真 Linux 内核，`<linux/can.h>` 有，编译链接都没问题（前提是 Galaxy SDK 和 OpenVINO 照第 3 节装好）。
-- **能跑 `auto_aim_test`。** 它只读 `assets/demo/` 下的 avi + txt，不碰硬件。但它会 `imshow` 开窗口，所以需要 WSLg（Win11 自带）或者自己装 X server（VcXsrv 之类）。没有图形环境会直接报 X 相关错误。
-- **不能接工业相机。** 原生 WSL2 不支持 USB 直通，相机枚举不到。更狠的是 `io/camera.cpp` 里 `initSDK()` 无条件执行，相机这一步过不去就往下走不了。
-- **不能接串口 C 板。** 同理，没有 `/dev/ttyACM*`。
-- **不能上车。** 上场、标定、调延迟这些必须在小电脑的真机 Ubuntu 上做。
-
-一句话：WSL 用来看代码、编译、跑 demo 视频；调车用真机。
+在远端仓库根目录执行 `bash devTools/checkShortcuts.sh`，可以核对所有快捷键目标，不会启动程序。打开库文件按运行会启动实车程序。快捷键设置、运行目录和停止后台程序的方法见[编译运行速查](doc/怎么编译运行.md)。
 
 ## 7. 目录说明
 
 | 目录 | 内容 |
 | --- | --- |
-| `src/` | 应用层，上场主程序 `rb_auto_aim_debug.cpp` 就在这儿 |
-| `tasks/auto_aim/` | 功能层，自瞄算法本体：识别、解算、跟踪、火控、轨迹规划 |
-| `io/` | 硬件抽象层，相机（大恒 / 海康）、云台串口、C 板 CAN 通信 |
+| `src/` | 主程序入口 `RobotMain.cpp` |
+| `vision/` | 原 `tasks/auto_aim/`，识别、解算、跟踪和规划 |
+| `hardware/` | 原 `io/`，相机、串口和 CAN；`gimbal/` 只放云台通信 |
+| `devTools/` | 原 `scripts/`，编译、运行、后台管理和日志摘要 |
 | `tools/` | 工具层，数学、卡尔曼滤波、弹道、日志、YAML 解析、曲线图、录像 |
 | `calibration/` | 标定程序，相机内参与手眼标定的完整流程 |
 | `configs/` | 每台机器人一个 YAML，相机参数、串口、偏移量、滤波与火控参数都在这里 |
-| `assets/` | 神经网络权重和 demo 视频素材 |
-| `tests/` | 离线测试程序 `auto_aim_test.cpp` |
+| `assets/` | 模型权重、标定数据等资源 |
 
-配置文件现有三个：`configs/sb_long.yaml`（上场用）、`configs/demo.yaml`（离线 demo 用）、`configs/calibration.yaml`（标定用）。换机器人就复制一份改参数，不要直接改别人的。
+`configs/` 中的默认配置：实车 `sb_long.yaml`，相机识别测试 `detect_test.yaml`，采集和标定 `calibration.yaml`。修改测试配置不会同步修改实车参数。
 
 ## 8. 常见报错
 
 **`Could not find a package configuration file provided by "OpenVINO"`**
-cmake 阶段就挂了，说明 OpenVINO 的 cmake 目录没找对。apt 装的要设 `export OpenVINO_DIR=/usr/lib/cmake/openvino2024.6.0`；压缩包装的确认解压位置是 `/opt/intel/openvino_2024.6.0`。设完删掉 `build/` 重新 `cmake -B build`，cmake 有缓存，不删可能还是旧结果。
+确认 OpenVINO 安装路径后，用第 4 节的 `-DOpenVINO_DIR=...` 重新配置。不要直接删 `build/`，里面可能有调车日志。
 
 **`cannot find -lgxiapi`**
 所有源文件都编过了，最后链接时挂掉。大恒 Galaxy SDK 没装，回到 3.2 节跑一遍 `./Galaxy_camera.run`。装完重新编译。
@@ -255,7 +252,7 @@ cmake 阶段就挂了，说明 OpenVINO 的 cmake 目录没找对。apt 装的�
 **`[YAML] xxx not found!` 然后程序立刻退出**
 配置文件里缺了 `xxx` 这个 key。`tools/yaml.hpp` 读不到 key 时不抛异常，直接 `exit(1)`，所以看起来像莫名其妙地死掉。照报错里的名字去 YAML 里补上，可以对照 `configs/` 下另一个能跑的配置文件抄。
 
-**yaml 加载失败 / 提示找不到配置文件或视频**
+**yaml 加载失败 / 提示找不到配置文件或模型**
 八成是没在 `build/` 目录下运行。所有路径都是 `../` 相对的，先 `cd build` 再跑，见第 5 节。
 
 **`bash: ./make.sh: /bin/bash^M: bad interpreter`**

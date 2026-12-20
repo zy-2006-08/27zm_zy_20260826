@@ -272,7 +272,7 @@ int main(int argc, char ** argv)
 // ============================================================================
 // 环境准备备忘 (2026-09 在小电脑上实际踩过的坑)
 //
-// 1) 必须装 /opt/MVS。本仓库 io/hikrobot/lib/<arch>/ 只有 libMvCameraControl.so
+// 1) 必须装 /opt/MVS。本仓库 hardware/hikrobot/lib/<arch>/ 只有 libMvCameraControl.so
 //    这一个主库, 而它运行时要 dlopen 传输层插件, USB 相机靠的是
 //    libMvUsb3vTL.so。缺插件时 MV_CC_EnumDevices 直接返回 0x80000006,
 //    设备数 0, root 跑也一样 —— 很容易误判成权限或相机坏了。

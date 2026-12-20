@@ -17,8 +17,8 @@
 //    所以只写一个独立的结果文件，最后一步由人工确认后填入。
 //
 //  为什么不用工程的 io::Camera：
-//    io::Camera 只在构造时设一次曝光（见 io/daheng/daheng.cpp 的
-//    initialize_camera 与 io/hikrobot/hikrobot.cpp 的 capture_start），
+//    io::Camera 只在构造时设一次曝光（见 hardware/daheng/daheng.cpp 的
+//    initialize_camera 与 hardware/hikrobot/hikrobot.cpp 的 capture_start），
 //    运行期改不了。调参需要「改完立刻看到效果」，所以这里直接调厂商 SDK。
 //
 //  ★ 画面方向：本程序会读 calibration.yaml 的 flip/mirror，和上车程序保持一致。
@@ -59,7 +59,7 @@ namespace
 
   // ---- 曝光判定 ----
   // ⚠️ 自瞄的曝光标准和普通摄影相反：要的不是「画面好看」，而是
-  //    「灯条亮、环境全暗」。原因见 tasks/auto_aim/detector.cpp 第 57 行 ——
+  //    「灯条亮、环境全暗」。原因见 vision/detector.cpp 第 57 行 ——
   //    检测第一步就是 cv::threshold(gray, binary, threshold_, ...)，
   //    把灰度 > threshold 的像素切成白色，再 findContours 按长宽比筛灯条。
   //
@@ -73,12 +73,12 @@ namespace
   //        33000us 会拖成糊线，长宽比失真被 check_geometry 筛掉
   //      · 提高帧率上限 —— 4000us 可跑 227fps(相机上限)，33000us 只有 30fps
   //
-  //    参考队里实际上车用的值：configs/demo.yaml 与 sb_long.yaml 都是
+  //    队里曾经用过的参考值：
   //    exposure_us: 4000, gain: 0.4~0.5。
   constexpr double BRIGHT_LO = 30.0;  // 太暗则连灯条也提不出来
   constexpr double BRIGHT_HI = 80.0;  // 太亮则环境干扰变多
 
-  // detector 的二值化阈值，与 configs/demo.yaml 的 threshold 保持一致。
+  // 本工具用于统计亮区的二值化阈值。
   // 「超阈值像素占比」是本工具最有用的指标：它直接等于二值化后的白色面积。
   // 没有装甲板时这个值应该接近 0（环境不该有东西过阈值）；
   // 有装甲板时应该只有灯条那一小片过阈值，通常 < 2%。
@@ -190,7 +190,7 @@ namespace
     double expo_max() const override { return expo_range_.dMax; }
 
     /// 大恒的增益是 dB 值（本机量程 0-24），而工程 yaml 里的 gain 是 0-1 归一化值，
-    /// 由 io/daheng/daheng.cpp 换算成 dB。这里保持同样的换算口径，
+    /// 由 hardware/daheng/daheng.cpp 换算成 dB。这里保持同样的换算口径，
     /// 保证 p 键存出来的数字可以直接抄进 yaml。
     double gain_raw(double norm) const override { return gain_range_.dMin + norm * (gain_range_.dMax - gain_range_.dMin); }
     double gain_raw_min() const override { return gain_range_.dMin; }
@@ -324,7 +324,7 @@ namespace
 
     void set_exposure(double us) override { MV_CC_SetFloatValue(h_, "ExposureTime", static_cast<float>(us)); }
 
-    /// 海康的增益换算口径与 io/hikrobot/hikrobot.cpp 保持一致：
+    /// 海康的增益换算口径与 hardware/hikrobot/hikrobot.cpp 保持一致：
     /// 那里是 set_float_value("Gain", gain_ * AutoGainUpperLimit)，
     /// 也就是把 yaml 的 0~1 乘以增益上限。这里沿用，保证 p 键存出的
     /// 数字抄进 yaml 后亮度一致。
@@ -450,7 +450,7 @@ int main()
   {
     if (!cam->read(img)) continue;
 
-    // 应用翻转, 口径与 io/hikrobot/hikrobot.cpp 一致:
+    // 应用翻转, 口径与 hardware/hikrobot/hikrobot.cpp 一致:
     //   flip   -> cv::flip(.., 0) 绕水平轴, 上下颠倒
     //   mirror -> cv::flip(.., 1) 绕垂直轴, 左右镜像
     // 两个都开等于转 180 度。这里用 -1 一次完成, 少一次全图拷贝。

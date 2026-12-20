@@ -8,7 +8,7 @@ C++ 侧不用改：tools::Plotter 发的 JSON 原样收下，转成 Rerun 的 Sc
     ~/.venvs/rerun/bin/python tools/rerun_bridge.py
 
     # 终端2
-    cd build-mac && ./auto_aim_test
+    用 VS Code 的运行任务启动实机程序（已运行则无需重复启动）。
 
 指定字段（量纲相近的放一起最好看）：
     ~/.venvs/rerun/bin/python tools/rerun_bridge.py x y z r l h
@@ -18,7 +18,6 @@ C++ 侧不用改：tools::Plotter 发的 JSON 原样收下，转成 Rerun 的 Sc
 """
 
 import json
-import os
 import socket
 import sys
 import time
@@ -27,10 +26,6 @@ import rerun as rr
 import rerun.blueprint as rrb
 
 PORT = 9870
-
-VIEWER = os.path.expanduser(
-    "~/.venvs/rerun/lib/python3.14/site-packages/rerun_sdk/"
-    "rerun_cli/Rerun.app/Contents/MacOS/Rerun")
 
 COLORS = [
     [255, 90, 90], [90, 170, 255], [130, 230, 130], [255, 200, 60],
@@ -92,7 +87,7 @@ def main():
     sock.bind(("127.0.0.1", PORT))
     sock.settimeout(1.0)
 
-    print(f"监听 udp://127.0.0.1:{PORT} ... 现在去另一个终端跑 ./auto_aim_test")
+    print(f"监听 udp://127.0.0.1:{PORT}，等待实机程序的数据...")
 
     while True:
         try:
@@ -107,7 +102,7 @@ def main():
             continue
 
     rr.init("auto_aim")
-    rr.spawn(executable_path=VIEWER if os.path.exists(VIEWER) else None)
+    rr.spawn()
 
     fields = []
     n = 0

@@ -4,9 +4,9 @@
 #include <fstream>
 #include <opencv2/opencv.hpp>
 
-#include "io/camera.hpp"
-#include "io/cboard.hpp"
-#include "io/gimbal/gimbal.hpp"
+#include "hardware/camera.hpp"
+#include "hardware/cboard.hpp"
+#include "hardware/gimbal/gimbal.hpp"
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
@@ -129,8 +129,8 @@ int main(int argc, char * argv[])
 // #include <fstream>
 // #include <opencv2/opencv.hpp>
 
-// #include "io/camera.hpp"
-// #include "io/cboard.hpp"
+// #include "hardware/camera.hpp"
+// #include "hardware/cboard.hpp"
 // #include "tools/img_tools.hpp"
 // #include "tools/logger.hpp"
 // #include "tools/math_tools.hpp"

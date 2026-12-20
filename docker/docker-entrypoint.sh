@@ -49,7 +49,7 @@ fi
 #    脚本内部会跳过已生成的情况，重复进容器不会重复编译。
 #    源码是挂载进来的，所以只能在容器启动时做，不能在 build 镜像时做。
 # ---------------------------------------------------------------------------
-if [ -d /workspace/io/daheng/include ]; then
+if [ -d /workspace/hardware/daheng/include ]; then
     /usr/local/bin/make-daheng-stub.sh
 fi
 
@@ -58,14 +58,12 @@ cat <<BANNER
   ────────────────────────────────────────────────────────────────
    容器已就绪（Ubuntu 22.04 / x86_64）
 
-   看画面：在 Mac 浏览器打开  http://localhost:6080/vnc.html
+   看画面：在浏览器打开  http://localhost:6080/vnc.html
            然后点 Connect（不需要密码）
 
    编译：  bash make.sh              首次编译，或改了 CMakeLists.txt
            make -C build -j\$(nproc)  日常增量编译
 
-   运行：  cd build && ./auto_aim_test
-           （必须先 cd build，程序找配置用的是 ../configs/ 相对路径）
   ────────────────────────────────────────────────────────────────
 
 BANNER

@@ -1,14 +1,13 @@
 # ============================================================================
-#  在 Docker 里编译运行本工程（macOS / Windows 皆可，不必装 WSL）
+#  在 Docker 里编译运行本工程
 # ============================================================================
 #
 #  为什么需要这个文件：
 #  本工程只能在 Linux 上编译（OpenVINO / 大恒相机 SDK 都是 Linux 的），
-#  但代码可能在 Mac 上写。容器提供一个和车上小电脑一致的 Ubuntu 22.04 环境。
+#  容器提供一个和车上小电脑一致的 Ubuntu 22.04 环境。
 #
 #  ⚠️ 架构必须是 x86_64（linux/amd64）。
 #  OpenVINO 是 Intel 的产品，apt 源里只有 x86_64 包，arm64 上装不了。
-#  Apple Silicon 上靠 Rosetta/QEMU 翻译执行，编译会比原生慢，但能跑通。
 #  build.sh 已经带上 --platform linux/amd64，不要手动改成别的架构。
 #
 #  版本对齐车上环境（见 怎么编译运行.md 最后一节）：
@@ -79,7 +78,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 #   libopenvino-2024.6.0        只有运行库 .so
 #   libopenvino-dev-2024.6.0    含头文件和 CMake 配置，find_package 要靠它
 # 运行时插件要单独装，缺了会编译通过但一运行就抛 ov::Exception：
-#   intel-cpu-plugin   demo.yaml 里 device: CPU
+#   intel-cpu-plugin   CPU 推理
 #   ir-frontend        模型是 .xml/.bin（IR 格式）
 #   onnx-frontend      classify_model 是 tiny_resnet.onnx
 #   auto-plugin        classifier.cpp:13 硬编码 compile_model(..., "AUTO", ...)，
@@ -134,9 +133,9 @@ RUN printf '%s\n' \
 # ---------------------------------------------------------------------------
 # 第三层：图形显示
 #
-# auto_aim_test 会调 cv::imshow 弹窗，容器里没有显示器。
+# 相机工具会调 cv::imshow 弹窗，容器里没有显示器。
 # 这里用 Xvfb（虚拟屏幕）+ x11vnc（把屏幕内容变成 VNC 流）+ noVNC（网页版 VNC 客户端），
-# 于是在 Mac 上用浏览器打开 http://localhost:6080 就能看画面，
+# 于是用浏览器打开 http://localhost:6080 就能看画面，
 # 不必安装 XQuartz，也不用配 X11 转发。
 #
 # 另外装 libgl1 / libglib2.0-0：OpenCV 的 highgui 运行时依赖，
@@ -154,8 +153,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # ---------------------------------------------------------------------------
 # 第四层：libusb
-# io/hikrobot/hikrobot.cpp 直接 #include <libusb-1.0/libusb.h>，用它复位
-# 相机的 USB 设备；io/CMakeLists.txt 也链接了 usb-1.0。
+# hardware/hikrobot/hikrobot.cpp 直接 #include <libusb-1.0/libusb.h>，用它复位
+# 相机的 USB 设备；hardware/CMakeLists.txt 也链接了 usb-1.0。
 # 缺了会在编译 hikrobot.cpp 时报 "libusb.h: No such file or directory"。
 # ---------------------------------------------------------------------------
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -178,7 +177,7 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 # 源码通过 -v 挂载进来（build.sh 里做），不 COPY 进镜像：
-# 这样在 Mac 上改代码，容器里立刻可见，不必重新 build 镜像。
+# 这样改代码，容器里立刻可见，不必重新 build 镜像。
 WORKDIR /workspace
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

@@ -8,7 +8,7 @@
   那个程序还要连相机、加载 OpenVINO 权重, 任何一环出问题都表现为"起不来",
   看不出串口这一层到底是什么状态。这个工具只做一件事: 读串口、解包、显示。
 
-协议来源: io/gimbal/gimbal.hpp 的 GimbalToVision
+协议来源: hardware/gimbal/gimbal.hpp 的 GimbalToVision
   帧头 5A 53, 之后 mode(1) color(2) q[4](16) bullet_speed(4) bullet_count(2) crc16(2)
 
   ⚠️ 实测电控只发 29 字节, 而结构体是 37 字节 —— 电控跳过了
@@ -289,7 +289,7 @@ def main():
                 elif total_frames == 0:
                     print(f"\n  收到 {total_bytes} 字节, 但解不出帧(找不到帧头 5A 53)\n")
                     print("  最可能是波特率不对 —— 波特率错了数据就是乱码。")
-                    print(f"  当前 {a.baud}, 工程用的也是这个值(io/gimbal/gimbal.cpp:25)")
+                    print(f"  当前 {a.baud}, 工程用的也是这个值(hardware/gimbal/gimbal.cpp:25)")
                     print("\n  原始数据前 32 字节:")
                     print("   ", " ".join(f"{b:02X}" for b in bytes(buf[:32])))
                 else:

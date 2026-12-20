@@ -7,9 +7,9 @@
 #    · configs/calibration.yaml  是标定专用，只有相机参数和标定矩阵，
 #      没有 yolo_name / threshold / min_confidence 这些识别参数。
 #      直接拿它跑识别会在 YAML 转换时抛 TypedBadConversion 崩掉。
-#    · configs/demo.yaml         有完整识别参数，但相机段是另一台机器
+#    · 原离线配置         有完整识别参数，但相机段是另一台机器
 #      (SN FDN24040486)，在本机跑会找不到相机。
-#  所以本文件 = demo.yaml 的识别参数 + calibration.yaml 的实机相机参数。
+#  所以本文件 = 原离线识别参数 + calibration.yaml 的实机相机参数。
 #
 #  相机参数已同步为实测值（SN FDN21050087）。改了 calibration.yaml 里的
 #  曝光/增益后，记得也同步到这里，否则两个程序看到的画面不一样。
@@ -102,7 +102,7 @@ gamma: 0.7
 img_gamma: 1
 vid_pid: "2ba2:4d55"
 # flip / mirror 是"画面转 180 度"的开关，取决于相机在车上怎么装的。
-# 两者同时为 true 等价于旋转 180 度（见 io/hikrobot/hikrobot.cpp 的两次 cv::flip）。
+# 两者同时为 true 等价于旋转 180 度（见 hardware/hikrobot/hikrobot.cpp 的两次 cv::flip）。
 #
 # 这台相机是倒装的，所以要 true —— 判断依据：camera_tuning 不读这两个参数，
 # 它显示的是相机原始画面，实测是倒的。

@@ -100,7 +100,7 @@ namespace io
     // CRC16 覆盖 head 到 pitch_acc 共 26 字节, 不含 crc16 自身与 end。
     // 与 tools::get_crc16 的约定一致: "len不包括crc16"。
     //
-    // twitch_gimbal 的 GetReceive_SP 目前统计 CRC 错误，但仍采纳错误帧。
+    // 配套电控的 GetReceive_SP 会拒收 CRC 错误帧。
     sb_tx_data_.crc16 = tools::get_crc16(reinterpret_cast<const uint8_t *>(&sb_tx_data_), 26);
 
     // ---- 发送侧链路诊断 ----
@@ -109,13 +109,8 @@ namespace io
     // 识别没出目标? planner 没给 control? 还是包发出去了电控不认?
     // 这三种情况在原来的日志里长得一模一样(都是"程序在正常跑")。
     //
-    // 电控的采纳条件在 App_Lib/app_gimbal.cpp 的 USART2 接收处理，全部满足才会写 Target_Angle:
-    //     Mini_PC_rx_buf[0]==0x66 && Mini_PC_rx_buf[28]==0x11   帧格式
-    //     YK_Mode == PLAYER_MODE || YK_Mode == SHOOT_MODE       遥控档位
-    //     request.zimiao_status                                 自瞄使能(右键或 yaogan.v < -600)
-    //     !request.buff_status                                  非打符模式
-    //     SuperPower.mode == 1 || == 2                          ★视觉端必须发 1 或 2
-    // 前四条在电控侧, 这里看不到; 最后一条就是本包的 mode 字段, 由 plan.control 决定。
+    // 配套电控 Core/Src/my_main.cpp 的 HAL_UARTEx_RxEventCallback 在校验整帧后，
+    // 还要检查 IMU、遥控档位、自瞄请求和 buff_status。这里的发送日志不能证明电控采纳了指令。
     //
     // mode 的来源链: 识别到装甲板 -> tracker 确认 -> planner 返回 control=true -> mode=1
     // 任何一环没成, mode 就是 0, 电控收下包也不会动云台 —— 这正是"抖一下就没了"的成因:

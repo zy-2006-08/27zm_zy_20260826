@@ -87,7 +87,7 @@ namespace io
     float pitch_vel = 0;      // 偏移 18，4字节：pitch 角速度前馈，单位 rad/s
     float pitch_acc = 0;      // 偏移 22，4字节：pitch 角加速度前馈，单位 rad/s^2
     uint16_t crc16 = 0;       // 偏移 26，2字节：CRC16，覆盖前 26 字节。
-                              //   电控当前只统计 CRC 错误，未拒收错误帧。
+                              //   配套电控拒收 CRC 错误帧，不刷新指令有效期。
     uint8_t end = {0x11};     // 偏移 28，1字节：帧尾。电控 SP_TAIL, 位置必须是 28
   };
 

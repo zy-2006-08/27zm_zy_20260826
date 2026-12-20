@@ -8,12 +8,9 @@
   那个程序还要连相机、加载 OpenVINO 权重, 任何一环出问题都表现为"起不来",
   看不出串口这一层到底是什么状态。这个工具只做一件事: 读串口、解包、显示。
 
-协议来源: hardware/gimbal/gimbal.hpp 的 GimbalToVision
-  帧头 5A 53, 之后 mode(1) color(2) q[4](16) bullet_speed(4) bullet_count(2) crc16(2)
-
-  ⚠️ 实测电控只发 29 字节, 而结构体是 37 字节 —— 电控跳过了
-     gimbal_yaw / gimbal_pitch 这两个 float(结构体注释里写明本仓库不消费它们)。
-     所以这里默认按 29 字节解, 可用 --frame-len 覆盖。
+协议来源: hardware/gimbal/GimbalFrameParser.hpp
+  V1: 5A 53, mode(1) color(2) q[4](16) bullet_speed(4) bullet_count(2) crc16(2)
+  V2: 5A 54, 在 CRC 前增加电控读取时间(4)和有效姿态序号(2)。
 
 用法:
   python3 tools/serial_monitor.py              # 终端实时刷新
@@ -30,8 +27,7 @@ import struct
 import sys
 import time
 
-FRAME_LEN_DEFAULT = 29
-HEAD = b"\x5a\x53"
+FRAME_LENGTHS = {0x53: 29, 0x54: 35}
 
 MODE_NAME = {0: "空闲", 1: "自瞄", 2: "小符", 3: "大符", 4: "长焦"}
 
@@ -40,13 +36,16 @@ def parse_args():
     p = argparse.ArgumentParser(description="查看电控发来的数据", formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", default="/dev/ttyACM0", help="串口设备 (默认 /dev/ttyACM0)")
     p.add_argument("--baud", type=int, default=460800, help="波特率 (默认 460800, 与 gimbal.cpp 一致)")
-    p.add_argument("--frame-len", type=int, default=FRAME_LEN_DEFAULT, help=f"帧长 (默认 {FRAME_LEN_DEFAULT})")
+    p.add_argument("--frame-len", type=int, help="指定帧长（默认按帧头自动识别 29/35 字节）")
     p.add_argument("--once", action="store_true", help="只抓 3 秒, 打印一次诊断报告后退出")
     p.add_argument("--raw", action="store_true", help="同时显示原始十六进制")
     p.add_argument("--rerun", action="store_true", help="开 rerun 波形窗口(在本机显示器上)")
     p.add_argument("--rerun-save", metavar="文件", help="不开窗口, 存成 .rrd 文件供事后回放")
     p.add_argument("--rerun-fps", type=int, default=60, help="发往 rerun 的最大频率 (默认 60)")
-    return p.parse_args()
+    args = p.parse_args()
+    if args.frame_len is not None and not 29 <= args.frame_len <= 4096:
+        p.error("帧长应为 29 到 4096 字节")
+    return args
 
 
 def find_ports():
@@ -83,6 +82,37 @@ def hint_no_permission(port):
     print("       sudo python3 tools/serial_monitor.py")
 
 
+def crc16(data):
+    # 与 tools/crc.cpp 一致，低位先算。
+    crc = 0xffff
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0x8408 if crc & 1 else 0)
+    return crc
+
+
+def read_frames(buf, frame_len=None):
+    """只取 CRC 正确的整帧，保留末尾的半帧。"""
+    while len(buf) >= 2:
+        if buf[0] != 0x5a or buf[1] not in FRAME_LENGTHS:
+            del buf[0]
+            continue
+        size = FRAME_LENGTHS[buf[1]]
+        if frame_len in FRAME_LENGTHS.values() and frame_len != size:
+            del buf[0]
+            continue
+        size = frame_len or size
+        if len(buf) < size:
+            break
+        frame = bytes(buf[:size])
+        if crc16(frame[:-2]) != int.from_bytes(frame[-2:], "little"):
+            del buf[0]
+            continue
+        del buf[:size]
+        yield frame
+
+
 def decode(frame):
     """按协议解一帧。"""
     d = {}
@@ -92,8 +122,17 @@ def decode(frame):
     d["qnorm"] = sum(x * x for x in d["q"]) ** 0.5
     d["bullet_speed"] = struct.unpack("<f", frame[21:25])[0]
     d["bullet_count"] = struct.unpack("<H", frame[25:27])[0]
-    d["crc"] = struct.unpack("<H", frame[27:29])[0] if len(frame) >= 29 else 0
+    if frame[1] == 0x54 and len(frame) == 35:
+        d["pose_time_us"], d["pose_seq"] = struct.unpack_from("<IH", frame, 27)
+    d["crc"] = struct.unpack("<H", frame[-2:])[0]
     return d
+
+
+def show_timing(d):
+    if "pose_time_us" in d:
+        print(f"  V2 电控读取时间 {d['pose_time_us']} μs  姿态序号 {d['pose_seq']}")
+    else:
+        print("  无电控时间戳和姿态序号")
 
 
 def quat_to_euler_deg(q):
@@ -220,14 +259,13 @@ def main():
     if a.rerun or a.rerun_save:
         sink = RerunSink(a.rerun_save, a.rerun_fps)
 
-    print(f"已打开 {a.port} @ {a.baud}  帧长 {a.frame_len} 字节")
+    print(f"已打开 {a.port} @ {a.baud}  帧长 {a.frame_len or '自动识别 29/35'} 字节")
     print("按 Ctrl+C 退出\n")
 
     buf = bytearray()
-    FL = a.frame_len
     total_bytes = 0
     total_frames = 0
-    junk = 0
+    valid_bytes = 0
     last_show = 0.0
     last_frame = None
     fps_win = collections.deque(maxlen=200)
@@ -243,20 +281,8 @@ def main():
                 total_bytes += len(chunk)
                 buf.extend(chunk)
 
-            while True:
-                i = buf.find(HEAD)
-                if i < 0:
-                    if len(buf) > 8192:
-                        junk += len(buf) - 1
-                        del buf[:-1]
-                    break
-                if i > 0:
-                    junk += i
-                    del buf[:i]
-                if len(buf) < FL:
-                    break
-                frame = bytes(buf[:FL])
-                del buf[:FL]
+            for frame in read_frames(buf, a.frame_len):
+                valid_bytes += len(frame)
                 total_frames += 1
                 fps_win.append(now)
                 last_frame = frame
@@ -287,11 +313,10 @@ def main():
                     print("    3. 电控上电了吗")
                     print(f"    4. 波特率对不对(当前 {a.baud})")
                 elif total_frames == 0:
-                    print(f"\n  收到 {total_bytes} 字节, 但解不出帧(找不到帧头 5A 53)\n")
-                    print("  最可能是波特率不对 —— 波特率错了数据就是乱码。")
+                    print(f"\n  收到 {total_bytes} 字节, 但没有通过 CRC 的完整帧。检查帧头 5A 53 / 5A 54 和波特率。\n")
                     print(f"  当前 {a.baud}, 工程用的也是这个值(hardware/gimbal/gimbal.cpp:25)")
-                    print("\n  原始数据前 32 字节:")
-                    print("   ", " ".join(f"{b:02X}" for b in bytes(buf[:32])))
+                    print("\n  最近一批原始数据前 32 字节:")
+                    print("   ", " ".join(f"{b:02X}" for b in chunk[:32]))
                 else:
                     d = decode(last_frame)
                     ypr = quat_to_euler_deg(d["q"])
@@ -309,6 +334,7 @@ def main():
                     print(f"  弹速      {d['bullet_speed']:.2f} m/s")
                     print(f"  发弹数    {d['bullet_count']}")
                     print(f"  CRC       0x{d['crc']:04X}")
+                    show_timing(d)
 
                     if a.raw and last_frame is not None:
                         print()
@@ -332,6 +358,7 @@ def main():
     print(f"  监听时长      {el:.1f} 秒")
     print(f"  收到字节      {total_bytes}  ({total_bytes/max(el,0.001):.0f} B/s)")
     print(f"  解出完整帧    {total_frames}  ({total_frames/max(el,0.001):.1f} 帧/秒)")
+    junk = total_bytes - valid_bytes - len(buf)
     print(f"  丢弃杂散字节  {junk}")
 
     if total_bytes == 0:
@@ -339,11 +366,12 @@ def main():
         print("        → 电控没在发, 或接线/波特率有问题")
         return 1
     if total_frames == 0:
-        print("\n  结论: 有数据但解不出帧, 波特率大概率不对")
+        print("\n  结论: 未收到有效帧，请检查波特率、帧长和 CRC")
         return 1
 
     d = decode(last_frame)
     print("\n  最后一帧:")
+    show_timing(d)
     print(f"    mode={d['mode']}({MODE_NAME.get(d['mode'],'?')})  color={d['color']}  "
           f"|q|={d['qnorm']:.4f}  弹速={d['bullet_speed']:.1f}  发弹数={d['bullet_count']}")
 
@@ -365,8 +393,8 @@ def main():
     else:
         print(f"    [异常] 弹速 {d['bullet_speed']:.1f} m/s 超出正常范围(0~30)")
         ok = False
-    if junk > total_frames * FL * 0.1:
-        print(f"    [注意] 杂散字节偏多({junk}), 帧长可能不是 {FL}, 用 --frame-len 试试别的值")
+    if junk > valid_bytes * 0.1:
+        print(f"    [注意] 杂散字节偏多({junk})，检查帧长、CRC 和串口连接")
 
     if a.rerun_save:
         print(f"\n  波形已存: {a.rerun_save}")

@@ -177,7 +177,7 @@ namespace io
       }
 
       // 串口库会等到读满或超时。只读当前帧还缺的字节，最多在最后一字节出一帧。
-      uint8_t bytes[sizeof(GimbalToVision)];
+      uint8_t bytes[sizeof(GimbalToVisionV2)];
       size_t count;
       try
       {
@@ -191,9 +191,10 @@ namespace io
         continue;
       }
       const auto t = std::chrono::steady_clock::now();
-      GimbalToVision frame;
+      GimbalToVisionV2 frame;
       bool complete = false;
-      for (size_t i = 0; i < count; ++i) complete = parser_.push(bytes[i], frame);
+      for (size_t i = 0; i < count; ++i)
+        if (parser_.push(bytes[i], frame)) complete = true;
       if (!complete)
       {
         error_count++;
@@ -237,6 +238,9 @@ namespace io
       state_.enemy_color = !frame.color;
       state_.bullet_speed = frame.bullet_speed;
       state_.bullet_count = frame.bullet_count;
+      state_.has_pose_time = frame.head[1] == 0x54;
+      state_.pose_time_us = frame.pose_time_us;
+      state_.pose_seq = frame.pose_seq;
       state_.received_at = t;
       history_.push(t, q);
       switch (frame.mode)
@@ -272,6 +276,9 @@ namespace io
     {
       std::lock_guard<std::mutex> lock(mutex_);
       state_.received_at = {};
+      state_.has_pose_time = false;
+      state_.pose_time_us = 0;
+      state_.pose_seq = 0;
     }
     history_.clear();
     int max_retry_count = 10;

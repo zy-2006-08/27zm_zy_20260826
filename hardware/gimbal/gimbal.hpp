@@ -83,6 +83,9 @@ namespace io
     uint16_t bullet_count;  // 子弹累计发射数。上层靠它跳变来判断"是否刚开了一枪"
                             // （RobotMain.cpp:94 的 fired 判断）
     std::chrono::steady_clock::time_point received_at{};  // 零值表示尚未收到有效姿态
+    bool has_pose_time{};
+    uint32_t pose_time_us{};
+    uint16_t pose_seq{};
   };
 
   class Gimbal

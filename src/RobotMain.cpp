@@ -61,7 +61,7 @@ int main(int argc, char * argv[])
   const auto offset = std::chrono::duration_cast<frame_timing::Clock::duration>(std::chrono::duration<double, std::milli>(offset_ms));
   tools::logger()->info("[对时] 姿态查询时间 = 图像接收时间 - {:.3f} ms", offset_ms);
 
-  // 接收线程校验 29 字节的姿态包，记录小电脑收包时间，不是 BMI088 采样时间。
+  // V1/V2 都用小电脑收包时间对齐；V2 的电控读取时间还没换算到小电脑时钟。
   io::Gimbal gimbal(config_path);
   io::Camera camera(config_path);  //打开相机。会自动探测是大恒还是海康，按 yaml 里的曝光、增益、gamma 去配置传感器。
 

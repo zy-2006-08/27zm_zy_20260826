@@ -59,7 +59,7 @@ namespace
 
   // ---- 曝光判定 ----
   // ⚠️ 自瞄的曝光标准和普通摄影相反：要的不是「画面好看」，而是
-  //    「灯条亮、环境全暗」。原因见 vision/detector.cpp 第 57 行 ——
+  //    「灯条亮、环境全暗」。原因见 vision/detection/TraditionalDetector.cpp ——
   //    检测第一步就是 cv::threshold(gray, binary, threshold_, ...)，
   //    把灰度 > threshold 的像素切成白色，再 findContours 按长宽比筛灯条。
   //
@@ -545,7 +545,7 @@ int main()
     }
     else if (key == 'b')
     {
-      // 切换二值化视图：完全复刻 detector.cpp 第 57-64 行的处理，
+      // 切换二值化视图：完全复刻 TraditionalDetector.cpp 的处理，
       // 看到的就是检测器实际拿去 findContours 的图。
       // 理想状态：没装甲板时几乎全黑；有装甲板时只有灯条是白的。
       show_binary = !show_binary;

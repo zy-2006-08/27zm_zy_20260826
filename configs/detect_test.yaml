@@ -57,7 +57,7 @@ min_detect_count: 5
 max_temp_lost_count: 11
 outpost_max_temp_lost_count: 75
 
-#####-----aimer参数-----#####
+#####-----瞄准参数-----#####
 yaw_offset: -0.5 # degree -2.5
 pitch_offset: 2 # degree 2
 comming_angle: 60 # degree
@@ -67,7 +67,7 @@ high_speed_delay_time: 0.030 # s
 low_speed_delay_time: 0.015 # s
 far_pitch_offset: 1.2
 
-#####-----shooter参数-----#####
+#####-----旧发射参数（当前不读取）-----#####
 first_tolerance: 3 # 近距离射击容差，degree
 second_tolerance: 2 # 远距离射击容差，degree
 judge_distance: 2 #距离判断阈值

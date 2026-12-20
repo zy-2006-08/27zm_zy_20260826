@@ -76,11 +76,11 @@
 
 ## ④ 不起作用，但留着（16 个，行尾标了【不起作用】）
 
-| 参数 | 为什么不起作用 | 为什么不能注释 |
+| 参数 | 为什么不起作用 | 为什么保留 |
 |---|---|---|
 | `min_armor_ratio`、`max_armor_ratio`、`max_side_ratio`、`max_rectangular_error` | 只有整套传统识别才用，主程序走神经网络 | 程序启动要读，缺了会崩 |
 | `roi` | `use_roi` 是 false | 程序启动要读 |
-| `comming_angle` | 主程序读的是另一个名字 `low_speed_coming_angle`，yaml 里没写，用默认值 60 | `vision/aimer.cpp` 会读 |
+| `comming_angle` | 主程序读的是另一个名字 `low_speed_coming_angle`，yaml 里没写，用默认值 60 | 旧参数，当前不读取，保留原配置 |
 | `decision_speed` | 下面两个延迟都是 0，它只是在两个 0 里挑一个 | 程序启动要读 |
 | `high_speed_delay_time`、`low_speed_delay_time` | 值是 0 | 程序启动要读 |
 | `fire_thresh` | 只有主程序没在用的另外两套打法用 | 程序启动要读 |
@@ -99,8 +99,8 @@
 |---|---|
 | `pattern_cols`、`pattern_rows`、`square_size_mm` | 标定板尺寸，只有标定程序读，它们用的是 calibration.yaml |
 | `yolo11_model_path`、`yolov5_model_path` | `yolo_name` 是 yolov8，用不到。换模型时放开对应那行 |
-| `number_classifier`（整段） | 只有另一套识别器 rv_detector 读，主程序没用它。数字分类实际用的是 `classify_model` |
-| `first_tolerance`、`second_tolerance`、`judge_distance`、`auto_fire` | 主程序没用 Shooter 模块。**`auto_fire` 改成 false 也不会停火** |
+| `number_classifier`（整段） | 旧识别器已移除。数字分类实际用的是 `classify_model` |
+| `first_tolerance`、`second_tolerance`、`judge_distance`、`auto_fire` | 旧发射模块已移除。**`auto_fire` 改成 false 也不会停火** |
 | `vid_pid` | 没有任何代码读它 |
 | `quaternion_canid`、`bullet_speed_canid`、`send_canid`、`can_interface` | CAN 通信板才用，现在和电控走串口 |
 | `spin_high_settle_time`、`spin_vyaw_settle_time`、`spin_vyaw_stable_band` | 两个等待时间是 0，等于关着。要打开，3 行一起放开 |

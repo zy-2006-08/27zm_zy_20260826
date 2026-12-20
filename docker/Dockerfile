@@ -81,7 +81,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 #   intel-cpu-plugin   CPU 推理
 #   ir-frontend        模型是 .xml/.bin（IR 格式）
 #   onnx-frontend      classify_model 是 tiny_resnet.onnx
-#   auto-plugin        classifier.cpp:13 硬编码 compile_model(..., "AUTO", ...)，
+#   auto-plugin        NumberClassifier.cpp 硬编码 compile_model(..., "AUTO", ...)，
 #                      缺它报 'Device with "AUTO" name is not registered'
 #   auto-batch-plugin  AUTO 在内部会用到，一并装上
 RUN curl -fsSL https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \

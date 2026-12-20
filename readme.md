@@ -13,9 +13,18 @@
 | 旧文件名 | 现在打开哪个文件 | 主要看什么 |
 | --- | --- | --- |
 | `rb_auto_aim_debug.cpp` | [src/RobotMain.cpp](src/RobotMain.cpp) | 程序从哪开始，相机、串口和两个线程怎么配合 |
-| `tracker.cpp` | [vision/ArmorTracker.cpp](vision/ArmorTracker.cpp) | 这一帧看到的装甲板是不是之前跟踪的目标 |
-| `target.cpp` | [vision/TargetMotion.cpp](vision/TargetMotion.cpp) | 目标的位置、速度和转动状态 |
-| `planner.cpp` | [vision/planner/AimPlanner.cpp](vision/planner/AimPlanner.cpp) | 根据目标状态计算云台指令和决策 |
+| `yolo.cpp` | [vision/detection/YoloSelector.cpp](vision/detection/YoloSelector.cpp) | 根据配置选哪个模型识别装甲板 |
+| `armor.cpp` | [vision/detection/ArmorData.cpp](vision/detection/ArmorData.cpp) | 一块装甲板的角点、中心和尺寸怎么算 |
+| `classifier.cpp` | [vision/detection/NumberClassifier.cpp](vision/detection/NumberClassifier.cpp) | 装甲板上是几号 |
+| `detector.cpp` | [vision/detection/TraditionalDetector.cpp](vision/detection/TraditionalDetector.cpp) | 怎么找灯条、配对和修正角点 |
+| `solver.cpp` | [vision/tracking/PoseSolver.cpp](vision/tracking/PoseSolver.cpp) | 把图像里的角点换算成三维位置和朝向 |
+| `tracker.cpp` | [vision/tracking/ArmorTracker.cpp](vision/tracking/ArmorTracker.cpp) | 这一帧看到的装甲板是不是之前跟踪的目标 |
+| `target.cpp` | [vision/tracking/TargetMotion.cpp](vision/tracking/TargetMotion.cpp) | 估计目标的位置、速度和转动状态 |
+| `planner.cpp` | [vision/planning/AimPlanner.cpp](vision/planning/AimPlanner.cpp) | 根据目标状态计算云台指令和开火决策 |
+
+同名的 `.hpp` 和 `.cpp` 是一对，类似单片机项目里的 `.h` 和 `.c`。看有哪些函数先看 `.hpp`，看怎么算再看 `.cpp`。文件改名后，代码里的类名仍是 `YOLO`、`Tracker`、`Target`、`Planner` 等。
+
+模型实现都在 [vision/detection/models/](vision/detection/models/)。`sb_long.yaml` 当前选择 `yolov8`，看 `YoloV8.cpp`；配置名 `yolo7` 对应 `YoloV8Variant.cpp`，它是调整角点排序的 v8 变体，不是 YOLOv7。
 
 范围界定，看清楚可以省很多时间：
 

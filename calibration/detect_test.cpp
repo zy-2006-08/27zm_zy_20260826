@@ -29,7 +29,7 @@
 //    cd build && ./detect_test              # 默认传统CV
 //    cd build && ./detect_test -y           # 改用 YOLO 神经网络
 //    cd build && ./detect_test -y -m=yolo7  # 指定后端：yolov5/yolov8/yolo11/yolo7
-//                                           # yolo7 = 修正关键点排序的 v8，见 yolos/yolo7.hpp
+//                                           # yolo7 = 修正关键点排序的 v8，见 vision/detection/models/YoloV8Variant.hpp
 //    键盘：q 退出   空格 存当前帧   t 切换传统CV/YOLO   p 打印一次详细信息
 //
 //  两条识别路径的区别（调参前必须搞清）：
@@ -52,8 +52,8 @@
 #include <string>
 
 #include "hardware/camera.hpp"
-#include "vision/detector.hpp"
-#include "vision/yolo.hpp"
+#include "vision/detection/TraditionalDetector.hpp"
+#include "vision/detection/YoloSelector.hpp"
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
 #include "tools/yaml.hpp"
@@ -422,10 +422,10 @@ int main(int argc, char * argv[])
     for (const auto & armor : armors) {
       // 顺带量出这块板在图像里的 roll 角（左右灯条中心连线相对水平线的夹角）。
       // 这是排查「斜着识别不了」时最该看的数：
-      // yolov8.cpp:300 的 sort_keypoints 按 y 坐标分上下两组，
+      // YoloV8.cpp 的 sort_keypoints 按 y 坐标分上下两组，
       // 而小装甲板高宽比只有 55:135，roll 超过 arctan(55/135)=22 度后
       // 左下角的 y 就比右上角小了，四个角点的对应关系整体错位一格，
-      // 导致 armor.cpp 里算出的 ratio / rectangular_error 全错、板子被筛掉。
+      // 导致 ArmorData.cpp 里算出的 ratio / rectangular_error 全错、板子被筛掉。
       //
       // 这几行必须在 draw_this_frame 之外 —— 波形要每帧都有数据。
       auto lc = (armor.points[0] + armor.points[3]) / 2;
@@ -434,7 +434,7 @@ int main(int argc, char * argv[])
 
       if (draw_this_frame) {
         // armor.points 是 PnP 用的 4 个角点，顺序 {左上, 右上, 右下, 左下}
-        // （见 vision/armor.hpp 的注释）。按这个顺序连线就是装甲板轮廓。
+        // （见 vision/detection/ArmorData.hpp 的注释）。按这个顺序连线就是装甲板轮廓。
         // 红蓝按识别出的颜色画，方便确认 get_color 判对没有。
         cv::Scalar box_color =
           (armor.color == auto_aim::Color::red) ? cv::Scalar(0, 0, 255) : cv::Scalar(255, 128, 0);

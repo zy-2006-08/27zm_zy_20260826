@@ -57,7 +57,7 @@ description: RM 视觉自瞄工程的协作方式。用户是电控（STM32/C/�
 他会问"我调的合格吗"。**不能凭通用常识回答。** 必须先去代码和历史配置里找判据。
 
 真实案例（务必引以为戒）：曾按摄影常识告诉他"亮度目标 100-130、过曝 <1%"，
-让他白折腾了两轮。传统识别的判据在 `vision/detector.cpp` 的 `cv::threshold` 那行（旧版第 64 行，
+让他白折腾了两轮。传统识别的判据在 `vision/detection/TraditionalDetector.cpp` 的 `cv::threshold` 那行（旧版第 64 行，
 行号会漂，以函数名为准）：
 
 ```cpp

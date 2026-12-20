@@ -11,12 +11,11 @@
 
 #include "hardware/camera.hpp"                       // 第 9 行：相机驱动，负责从大恒相机取图
 #include "hardware/gimbal/gimbal.hpp"                // 第 10 行：串口通信，跟你的 C 板收发数据
-#include "vision/detector.hpp"         // 第 12 行：传统CV装甲板识别器
-#include "vision/planner/AimPlanner.hpp"  // 第 13 行：弹道规划 + 火控决策
-#include "vision/shooter.hpp"          // 第 14 行：发射相关（本文件没用到）
-#include "vision/solver.hpp"           // 第 15 行：坐标解算（像素 → 三维世界坐标）
-#include "vision/ArmorTracker.hpp"          // 第 16 行：目标跟踪 + 卡尔曼滤波
-#include "vision/yolo.hpp"             // 第 17 行：神经网络识别器
+#include "vision/detection/TraditionalDetector.hpp"  // 传统 CV 装甲板识别器
+#include "vision/detection/YoloSelector.hpp"         // 神经网络识别器
+#include "vision/tracking/PoseSolver.hpp"            // 坐标解算（像素 → 三维世界坐标）
+#include "vision/tracking/ArmorTracker.hpp"          // 目标跟踪 + 卡尔曼滤波
+#include "vision/planning/AimPlanner.hpp"            // 弹道规划 + 火控决策
 #include "tools/exiter.hpp"                    // 第 18 行：捕获 Ctrl+C，让程序优雅退出
 #include "tools/img_tools.hpp"                 // 第 19 行：画字、画点的小工具
 #include "tools/logger.hpp"                    // 第 20 行：打日志（等于串口 printf）
@@ -314,13 +313,12 @@ int main(int argc, char * argv[])
     //   上面这些都是识别率低的【下游症状】, 不修识别率, 调 tracker 参数没有意义。
     //
     // 【为什么保留 use_traditional: true】
-    //   YOLO 路径内部仍会回头用传统CV 精修角点(见 yolos/yolov5.cpp:184),
+    //   YOLO 路径内部仍会用传统 CV 精修角点（见 vision/detection/models/YoloV8.cpp），
     //   这对 PnP 精度很重要, 不要因为切到神经网络就把它关掉。
     //
     // 【模型选择】由 yaml 的 yolo_name 决定(当前 yolov8), 模型文件
     //   ../assets/yolov8.xml + .bin, 推理设备 device: CPU。
-    //   工厂分发见 vision/yolo.cpp, 需要 -DOPENVINO_MAKE(已在
-    //   vision/CMakeLists.txt:25 定义)。
+    //   模型选择见 vision/detection/YoloSelector.cpp，OPENVINO_MAKE 在 vision/CMakeLists.txt 定义。
     //
     auto armors = yolo.detect(img);            //识别装甲板。返回 std::list<Armor> —— 这一帧找到的所有装甲板的链表。
 

@@ -9,7 +9,7 @@
 #      bash devTools/build_trt_engine.sh
 #
 #  Input : assets/yolov8.onnx   (exported from assets/yolov8.xml by tools/ir2onnx.py)
-#  Output: assets/yolov8_fp16.engine  (default path read by yolov8_trt.cpp)
+#  Output: assets/yolov8_fp16.engine  (default path read by YoloSelector.cpp)
 #  Takes a few minutes. x86 machines do not need this: they use OpenVINO.
 # ============================================================================
 set -euo pipefail

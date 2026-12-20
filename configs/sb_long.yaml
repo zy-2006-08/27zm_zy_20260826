@@ -49,7 +49,7 @@ max_side_ratio: 1.5
 max_rectangular_error: 25 # degree
 # min_confidence: 0.8
 
-# 【下面整段已注释】只有另一套识别器 rv_detector 读, 主程序没用它。
+# 【下面整段已注释】旧识别器已移除，主程序不读取。
 #   数字分类实际用的是上面的 classify_model
 #【未用】number_classifier:
 #【未用】  model_path: "../assets/rv_model/mlp.onnx"   # 模型路径 (确保文件存在)
@@ -63,7 +63,7 @@ min_detect_count: 5
 max_temp_lost_count: 11
 outpost_max_temp_lost_count: 75
 
-#####-----aimer参数-----##### 6mm
+#####-----瞄准参数-----##### 6mm
 # yaw_offset: 0.5 # degree -2.5
 # pitch_offset: 3.2 # degree 2
 # comming_angle: 60 # degree
@@ -72,12 +72,12 @@ outpost_max_temp_lost_count: 75
 # high_speed_delay_time: 0.12 # s
 # low_speed_delay_time: 0.093 # s
 
-#####-----aimer参数-----##### 12mm
+#####-----瞄准参数-----##### 12mm
 # yaw_offset: 0.3
 # pitch_offset: 0
 yaw_offset: -0.45 # degree 
 pitch_offset: 1.2 # degree 2.7
-comming_angle: 60 # degree，保留给 vision/aimer.cpp 读取
+comming_angle: 60 # degree，旧参数；当前规划器读 low_speed_coming_angle
 leaving_angle: 20 # degree
 decision_speed: 8 # rad/  【不起作用】下面两个延迟都是 0, 它只是在两个 0 里挑一个; 程序启动要读, 别注释
 spin_select_tau: 0.6 # s 快慢判定低通时间常数
@@ -105,8 +105,8 @@ laser_pitch_mode: 1 # 0直线激光 pitch, 1真实弹道 pitch, 2直线+pitch_of
 laser_latency: 0.030 # s  帧龄实测 15ms(海康取图->入队), 原 0.02 + 0.015
 laser_aim_lead: 0.05 # s  激光模式低速追板时瞄准点往前推多久, 抵消云台跟随滞后; 0 = 不补  【不起作用】laser_pitch_mode: 1 时不用; 注释掉会变成 0, 别注释
 
-#####-----shooter参数-----#####
-# 【下面 4 个已注释】主程序没用 Shooter 模块, 改了不起作用。
+#####-----旧发射参数-----#####
+# 【下面 4 个已注释】旧发射模块已移除，改了不起作用。
 #   注意: auto_fire 改成 false 也不会停火, 开不开火由下面 planner 那段决定
 #【未用】first_tolerance: 3 # 近距离射击容差，degree
 #【未用】second_tolerance: 2 # 远距离射击容差，degree

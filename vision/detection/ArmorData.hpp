@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "ArmorIdentity.hpp"
+
 namespace auto_aim
 {
   // 装甲板灯条颜色。红/蓝是两方，extinguish 指灯条没亮（熄灭），purple 是紫色（基地相关）。
@@ -22,31 +24,14 @@ namespace auto_aim
 
   // 装甲板尺寸类型。大板宽 230mm，小板宽 135mm（实际常量见 tracking/PoseSolver.cpp:12-14）。
   // 它决定 PnP 用哪一组 3D 物点，选错则解出的距离整体偏掉。
-  // 判定在 detection/TraditionalDetector.cpp 的 get_type：先看 ratio（>3.0 判大、<2.5 判小，这两个阈值
+  // 旧模式判定在 detection/TraditionalDetector.cpp 的 get_type：先看 ratio（>3.0 判大、<2.5 判小，这两个阈值
   // **写死在代码里、不在 yaml**），落在中间才按兵种猜（1号英雄=大板，其余=小板）。
-  enum ArmorType
-  {
-    big,
-    small
-  };
   const std::vector<std::string> ARMOR_TYPES = {"big", "small"};
 
   // 装甲板上的数字/兵种。one~five 是车号，sentry 哨兵、outpost 前哨站、base 基地，
   // not_armor 表示数字分类器认为这不是装甲板（会被 check_name 滤掉）。
   // 这个字段决定跟踪时用几块板的模型：普通车 4 块、平衡步兵 2 块、前哨站/基地 3 块
   // （见 tracking/ArmorTracker.cpp 的 set_target 按兵种分支）。
-  enum ArmorName
-  {
-    one,
-    two,
-    three,
-    four,
-    five,
-    sentry,
-    outpost,
-    base,
-    not_armor
-  };
   const std::vector<std::string> ARMOR_NAMES = {"one", "two", "three", "four", "five", "sentry", "outpost", "base", "not_armor"};
 
   // 打击优先级，数字越小优先级越高（1 最高）。

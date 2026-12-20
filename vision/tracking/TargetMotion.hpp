@@ -49,6 +49,7 @@ namespace auto_aim
     };
     std::vector<ObsSample> obs_hist;  // 按时间顺序, 只留最近 0.5s
     std::chrono::steady_clock::time_point last_obs_t() const { return t_; }
+    std::chrono::steady_clock::time_point last_measurement() const { return last_update_t_; }
     // 车中心整体平移 (dx, dy), 速度加 (dvx, dvy); 只动 x/y
     void shift_center(double dx, double dy, double dvx, double dvy);
     void update(const Armor & armor);

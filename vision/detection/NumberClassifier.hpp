@@ -18,7 +18,10 @@ namespace auto_aim
 
     void ovclassify(Armor & armor);
 
+    bool rmuc_2027() const { return rmuc_2027_; }
+
     private:
+    bool rmuc_2027_ = false;
     cv::dnn::Net net_;
     ov::Core core_;
     ov::CompiledModel compiled_model_;

@@ -10,6 +10,8 @@
 #【未用】pattern_rows: 8      # 棋盘格每列的内角点数（格子数-1）
 #【未用】square_size_mm: 30   # 棋盘格方块大小（毫米）
 
+# 旧板调车配置，不是 2027 比赛配置。偏移只在 RobotMain 查询姿态时使用，单位 ms。
+camera_gimbal_offset_ms: 3.0  # 正数向前查历史姿态，0 表示不补偿
 enemy_color: "auto"
 # enemy_color: "blue"
 # enemy_color: "red"

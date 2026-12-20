@@ -158,5 +158,10 @@ namespace io
       cv::LUT(img, img_gamma_lut, img);
     }
   }
-  bool Camera::try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) { return camera_->try_read(img, timestamp); }
+  bool Camera::try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
+  {
+    if (!camera_->try_read(img, timestamp)) return false;
+    if (std::abs(img_gamma - 1.0) > 1e-6) cv::LUT(img, img_gamma_lut, img);
+    return true;
+  }
 }  // namespace io

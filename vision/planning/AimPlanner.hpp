@@ -38,7 +38,7 @@ namespace auto_aim
     enum ShootStrategy
     {                     //开火策略
       Dynamics,           //动力学
-      rbSuppressiveFire,  //旧火控,火力压制
+      rbSuppressiveFire,  // RobotMain 当前使用的策略
       rbHero,             //英雄
       SB                  //哨兵
     };
@@ -70,18 +70,14 @@ namespace auto_aim
       {
         case Dynamics:
           return plan(*target, bullet_speed);
-          break;
         case rbSuppressiveFire:
           return rbplan(*target, bullet_speed, gimbal_yaw);
-          break;
         case rbHero:
           return rbHeroplan(*target, bullet_speed, gimbal_yaw);
-          break;
         case SB:
           return sbplan(*target, bullet_speed, gimbal_yaw);
         default:
-          // tools::logger()->warn("planner model error!");
-          break;
+          return {false};  // 未知策略和无目标一样，不输出控制指令。
       }
     }
     Plan rbplan(Target target, double bullet_speed, double gimbal_yaw);

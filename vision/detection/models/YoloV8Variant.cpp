@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <random>
+#include <stdexcept>
 
 #include "vision/detection/NumberClassifier.hpp"
 #include "tools/img_tools.hpp"
@@ -16,6 +17,7 @@ namespace auto_aim
   YOLO7::YOLO7(const std::string & config_path, bool debug) : classifier_(config_path), detector_(config_path), debug_(debug)
   {
     auto yaml = YAML::LoadFile(config_path);
+    if (classifier_.rmuc_2027()) throw std::runtime_error("yolo7/yolov7 不支持 rmuc_2027，请使用 yolov8");
 
     model_path_ = yaml["yolov8_model_path"].as<std::string>();
     device_ = yaml["device"].as<std::string>();

@@ -118,6 +118,13 @@ int main(int argc, char * argv[])
   // -m 指定模型时，把 yaml 复制一份改掉 yolo_name 再用，避免手改配置文件。
   // 这样能一条命令切换 yolov8 / yolo7 做对比，原始 yaml 保持不动。
   auto model_override = cli.get<std::string>("model");
+  const auto config = tools::load(config_path);
+  const bool rmuc_2027 = config["rmuc_2027"] && config["rmuc_2027"].as<bool>();
+  if (rmuc_2027 && (use_traditional || (!model_override.empty() && model_override != "yolov8") ||
+                    config["yolo_name"].as<std::string>() != "yolov8" || config["use_traditional"].as<bool>())) {
+    tools::logger()->error("2027 验证仅用 YOLOv8，关闭 use_traditional；运行 ./detect_test -y ../configs/detect2027.yaml");
+    return 1;
+  }
   if (!model_override.empty()) {
     auto tmp_path = "/tmp/detect_test_override.yaml";
     std::ifstream src(config_path);
@@ -142,14 +149,13 @@ int main(int argc, char * argv[])
   io::Camera::initSDK();
   io::Camera camera(config_path);
 
-  // 两个识别器都构造出来，运行时按 t 键切换。
+  // 识别器由命令行选择。
   // debug=false：两者的 debug 模式会自己弹调试窗口（传统CV 还会无条件弹 binary_img），
   // 关掉以免和本程序的主窗口抢焦点、看不清。
   auto_aim::YOLO yolo(config_path, false);
   auto_aim::Detector detector(config_path, false);
 
-  tools::logger()->info("识别器：{}（按 t 切换）", use_traditional ? "传统CV" : "YOLO");
-  tools::logger()->info("按 q 退出，空格存图，p 打印详情");
+  tools::logger()->info("识别器：{}，在终端按 Ctrl+C 退出", use_traditional ? "传统CV" : "YOLO");
 
   cv::Mat img;
   std::chrono::steady_clock::time_point timestamp;
@@ -166,9 +172,8 @@ int main(int argc, char * argv[])
   int min_detect_count = 5;
   int max_temp_lost_count = 11;
   try {
-    auto ty = tools::load(config_path);
-    min_detect_count = tools::read<int>(ty, "min_detect_count");
-    max_temp_lost_count = tools::read<int>(ty, "max_temp_lost_count");
+    min_detect_count = tools::read<int>(config, "min_detect_count");
+    max_temp_lost_count = tools::read<int>(config, "max_temp_lost_count");
   }
   catch (const std::exception & e) {
     tools::logger()->warn("读取 tracker 参数失败({})，用默认 5/11", e.what());
@@ -181,10 +186,9 @@ int main(int argc, char * argv[])
   bool use_roi = false;
   cv::Rect roi_rect;
   try {
-    auto ry = tools::load(config_path);
-    use_roi = tools::read<bool>(ry, "use_roi");
+    use_roi = tools::read<bool>(config, "use_roi");
     if (use_roi) {
-      auto node = ry["roi"];
+      auto node = config["roi"];
       roi_rect = cv::Rect(node["x"].as<int>(), node["y"].as<int>(), node["width"].as<int>(), node["height"].as<int>());
       tools::logger()->info("ROI 已开启 ({},{}) {}x{} —— 网络只看框内，板子出框就检不到", roi_rect.x, roi_rect.y, roi_rect.width, roi_rect.height);
     }
@@ -295,6 +299,11 @@ int main(int argc, char * argv[])
 
     bool found = !armors.empty();
     if (found) detected_frames++;
+    if (rmuc_2027 && frame_count % 50 == 0) {
+      std::string names;
+      for (const auto & armor : armors) names += auto_aim::ARMOR_NAMES[armor.name] + " ";
+      tools::logger()->info("[2027 旧权重对照] 累计命中 {}/{} 帧，本帧类别：{}", detected_frames, frame_count, found ? names : "无");
+    }
 
     // 连续漏检统计
     if (found) miss_streak = 0;

@@ -173,7 +173,7 @@ namespace io
     }
     if (pGammaLut != nullptr)
     {
-      delete[] static_cast<int *>(pGammaLut);
+      delete[] pGammaLut;
       pGammaLut = nullptr;
     }
 

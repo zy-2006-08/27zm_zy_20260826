@@ -17,7 +17,7 @@ resolve_target() {
     ' "$ROOT/CMakeLists.txt")" || exit 1
     if [[ -n "$TARGET" ]]; then
         echo "==> $REL_FILE 对应目标：$TARGET"
-    elif [[ "$REL_FILE" =~ ^(vision|hardware|tools)/.+\.(cpp|hpp)$ ]]; then
+    elif [[ "$REL_FILE" =~ ^((vision|hardware|tools)/.+|src/(RobotDebug|FrameTiming))\.(cpp|hpp)$ ]]; then
         TARGET=rb_auto_aim_debug
         echo "==> $REL_FILE 是库代码，选择实车自瞄程序：$TARGET"
     else

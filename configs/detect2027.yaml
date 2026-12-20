@@ -1,0 +1,32 @@
+# 仅限 detect_test -y。仍用旧权重做对照，不能据此推断新板几何或控制云台。
+rmuc_2027: true
+yolo_name: yolov8
+use_traditional: false
+classify_model: ../assets/tiny_resnet.onnx
+yolov8_model_path: ../assets/yolov8.xml
+device: CPU
+min_confidence: 0.8
+use_roi: false
+roi: {x: 420, y: 250, width: 600, height: 600}
+
+# 现有检测器初始化仍需读取这些字段，数值沿用 detect_test.yaml。
+threshold: 150
+max_angle_error: 45
+min_lightbar_ratio: 1.5
+max_lightbar_ratio: 20
+min_lightbar_length: 8
+min_armor_ratio: 1
+max_armor_ratio: 5
+max_side_ratio: 1.5
+max_rectangular_error: 25
+min_detect_count: 5
+max_temp_lost_count: 11
+
+camera_name: auto
+camera_sn: ""
+exposure_us: 15000
+gain: 0.6
+gamma: 0.7
+img_gamma: 1
+flip: true
+mirror: true

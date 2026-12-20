@@ -109,6 +109,7 @@ add_subdirectory(vision)
 # 上车调试用的自瞄主程序
 # ---------------------------------------------------------------------------
 add_executable(rb_auto_aim_debug src/RobotMain.cpp)
+target_sources(rb_auto_aim_debug PRIVATE src/RobotDebug.cpp)
 target_link_libraries(rb_auto_aim_debug ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
 
 # ---------------------------------------------------------------------------

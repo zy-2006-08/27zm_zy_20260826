@@ -1,4 +1,6 @@
 #include <chrono>
+#include <cmath>
+#include <stdexcept>
 #include <string>
 #include <fmt/core.h>
 #include "gimbal.hpp"
@@ -37,9 +39,8 @@ namespace io
     }
 //           再开一个人手去跑这个函数 读串口数据
     thread_ = std::thread(&Gimbal::read_thread, this);
-
-    queue_.pop();
-    tools::logger()->info("[Gimbal] First q received.");
+    if (!history_.wait_for_first(std::chrono::seconds(2)))
+      tools::logger()->warn("[Gimbal] No valid pose within 2s; still waiting in receive thread.");
   }
 
   Gimbal::~Gimbal()
@@ -60,42 +61,21 @@ namespace io
     std::lock_guard<std::mutex> lock(mutex_);
     return state_;
   }
+  std::optional<Eigen::Quaterniond> Gimbal::try_q(std::chrono::steady_clock::time_point t, std::chrono::milliseconds timeout)
+  {
+    return history_.try_q(t, timeout);
+  }
+
   Eigen::Quaterniond Gimbal::q(std::chrono::steady_clock::time_point t)
   {
-    while (true)
+    // 标定沿用原时间戳，允许两条真实记录之间的长间隔插值。
+    auto pose = history_.try_q(t, std::chrono::seconds(2), std::chrono::steady_clock::duration::max());
+    if (!pose)
     {
-      // 1. 阻塞等待并弹出队列中最老的一帧数据
-      auto [q_a, t_a] = queue_.pop();
-
-      // 2. 防死锁核心：如果弹出后队列空了，绝对不能再去调用 front()！
-      // 否则 front() 会永久阻塞等待下一个数据导致画面卡死。
-      // 此时直接返回当前唯一可用的数据即可。
-      // if (queue_.empty()) {
-      //   return q_a;
-      // }
-
-      // 3. 此时队列非空，可以安全地偷看（不弹出）下一个数据，绝不会阻塞
-      auto [q_b, t_b] = queue_.front();
-
-      // 4. 如果请求时间比插值终点还要晚，说明 q_a 已经没有保留价值了
-      // 丢弃 q_a，在下一轮循环中让 q_b 成为新的起点
-      // if (t > t_b) {
-      //   continue;
-      // }
-
-      // 5. 正常的时间戳线性插值
-      auto t_ab = tools::delta_time(t_a, t_b);
-      auto t_ac = tools::delta_time(t_a, t);
-      auto k = t_ac / t_ab;
-      Eigen::Quaterniond q_c = q_a.slerp(k, q_b).normalized();
-
-      if (t < t_a) return q_c;
-
-      // 此时 t 一定在 (t_a, t_b] 区间内
-      if (!(t_a < t && t <= t_b)) continue;
-
-      return q_c;
+      tools::logger()->error("[Gimbal] No matching pose for calibration frame; check serial input and timestamps.");
+      throw std::runtime_error("[Gimbal] No matching pose for calibration frame");
     }
+    return *pose;
   }
 //                     发送函数             
 
@@ -120,8 +100,7 @@ namespace io
     // CRC16 覆盖 head 到 pitch_acc 共 26 字节, 不含 crc16 自身与 end。
     // 与 tools::get_crc16 的约定一致: "len不包括crc16"。
     //
-    // 电控当前把 check_crc16 注释掉了, 所以填错也能跑 —— 正因如此才更要填对:
-    // 否则等哪天电控放开校验, 又要回头查一遍这条链路。
+    // twitch_gimbal 的 GetReceive_SP 目前统计 CRC 错误，但仍采纳错误帧。
     sb_tx_data_.crc16 = tools::get_crc16(reinterpret_cast<const uint8_t *>(&sb_tx_data_), 26);
 
     // ---- 发送侧链路诊断 ----
@@ -130,7 +109,7 @@ namespace io
     // 识别没出目标? planner 没给 control? 还是包发出去了电控不认?
     // 这三种情况在原来的日志里长得一模一样(都是"程序在正常跑")。
     //
-    // 电控的采纳条件在 Core/Src/stm32f4xx_it.c:423-444, 全部满足才会写 Target_Angle:
+    // 电控的采纳条件在 App_Lib/app_gimbal.cpp 的 USART2 接收处理，全部满足才会写 Target_Angle:
     //     Mini_PC_rx_buf[0]==0x66 && Mini_PC_rx_buf[28]==0x11   帧格式
     //     YK_Mode == PLAYER_MODE || YK_Mode == SHOOT_MODE       遥控档位
     //     request.zimiao_status                                 自瞄使能(右键或 yaogan.v < -600)
@@ -178,6 +157,7 @@ namespace io
 
     try
     {
+      std::lock_guard<std::mutex> lock(serial_write_mutex_);
       serial_.write(reinterpret_cast<const uint8_t *>(&sb_tx_data_), sizeof(sb_tx_data_));
     }
     catch (const std::exception & e)
@@ -195,6 +175,7 @@ namespace io
     catch (const std::exception & e)
     {
       tools::logger()->warn("[Gimbal] Failed to read serial: {}", e.what());
+      reconnect();
       return false;
     }
   }
@@ -226,7 +207,15 @@ namespace io
       {
         // 如果帧头不对，说明数据由于丢包等原因发生了错位（失步）
         // 此时必须立刻清空底层的接收缓冲区，把残留的错位数据全部丢弃，以便下一次能读到全新的完整帧
-        serial_.flushInput();
+        try
+        {
+          serial_.flushInput();
+        }
+        catch (const std::exception & e)
+        {
+          tools::logger()->warn("[Gimbal] Failed to flush serial: {}", e.what());
+          reconnect();
+        }
         error_count++;
         // 可选：添加一条 debug 日志观察失步频率
         // tools::logger()->debug("[Gimbal] 帧头错位，已清空缓冲区");
@@ -244,10 +233,12 @@ namespace io
         continue;
       }
 
-      // --- 以下为原本的数据处理逻辑，保持不变 ---
-      error_count = 0;
       Eigen::Quaterniond q_(rx_data_.q[0], rx_data_.q[1], rx_data_.q[2], rx_data_.q[3]);
+      const double norm2 = q_.squaredNorm();
+      if (!std::isfinite(norm2) || norm2 == 0) continue;
       auto ypr = tools::eulers(q_, 2, 1, 0);
+      if (!ypr.allFinite()) continue;
+      error_count = 0;
 
       float yaw = ypr[abs(gimbal_yaw2vision) - 1];
       // ★PITCH_SIGN_TEST: 在【组装四元数之前】对 pitch 取负。
@@ -269,8 +260,6 @@ namespace io
                              Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()) *  // 绕Y轴旋转pitch
                              Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitX());    // 绕X轴旋转roll
 
-      queue_.push({q, t});
-
       std::lock_guard<std::mutex> lock(mutex_);
       auto ypr_now = tools::eulers(q, 2, 1, 0);
       state_.yaw = ypr_now[0] * 57.3;      //解算出的度数
@@ -281,6 +270,8 @@ namespace io
       state_.enemy_color = !rx_data_.color;
       state_.bullet_speed = rx_data_.bullet_speed;
       state_.bullet_count = rx_data_.bullet_count;
+      state_.received_at = t;
+      history_.push(t, q);
       // rx_data_.mode = 2;
       //
 
@@ -313,23 +304,31 @@ namespace io
 // 重连
   void Gimbal::reconnect()
   {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      state_.received_at = {};
+    }
+    history_.clear();
     int max_retry_count = 10;
     for (int i = 0; i < max_retry_count && !quit_; ++i)
     {
       tools::logger()->warn("[Gimbal] Reconnecting serial, attempt {}/{}...", i + 1, max_retry_count);
       try
       {
+        std::lock_guard<std::mutex> lock(serial_write_mutex_);
         serial_.close();
-        std::this_thread::sleep_for(std::chrono::seconds(1));
       }
-      catch (...)
+      catch (const std::exception & e)
       {
+        tools::logger()->warn("[Gimbal] Failed to close serial: {}", e.what());
       }
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+      if (quit_) break;
 
       try
       {
+        std::lock_guard<std::mutex> lock(serial_write_mutex_);
         serial_.open();  // 尝试重新打开
-        queue_.clear();
         tools::logger()->info("[Gimbal] Reconnected serial successfully.");
         break;
       }

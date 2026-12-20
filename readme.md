@@ -10,9 +10,25 @@
 
 主程序的**源码**是 `src/RobotMain.cpp`，编译出的**程序**仍叫 `rb_auto_aim_debug`，原来的开机启动命令不用改。
 
+### 现在用哪个配置？
+
+- `configs/sb_long.yaml`：原有旧板调车配置（`laser_mode: true`），不是比赛配置。`laser_mode` 不是硬件禁发开关。
+- `configs/detect2027.yaml`：只做新规则的**类别对照**。先停掉其它占用相机的程序，再从仓库根目录执行 `cd build && ./detect_test -y ../configs/detect2027.yaml`。不用接电控，终端每 50 帧打印累计命中和当前类别，Ctrl+C 退出。实机主程序会在开串口前拒绝此配置。
+
+2027 对照仍使用旧权重，保留旧标签下标，排除 2、5 和未知类别，将 1、3、4、哨兵、前哨站和基地普通板按小板类别处理，关闭旧灯条精修。**不能据此证明新点阵板能被识别**，也不能区分飞镖模块。待取得实物图像、角点定义和尺寸后再验证模型、测距和跟踪。
+
+### 断流时会怎样？
+
+`RobotMain` 用小电脑的单调时钟对齐图像和串口接收时间，不是 IMU 采样时刻同步。只在查姿态时减 `camera_gimbal_offset_ms`（缺省 3 ms，允许 0 到小于 100 ms），不改跟踪时间和标定偏移。`[对时]` 日志中的延迟从相机驱动打时间戳算起，不含之前的曝光等耗时。
+
+主程序最多等姿态 10 ms，不外推、不跨超过 10 ms 的空档插值。对齐失败清空目标。最后一次实际观测或有效姿态达到 100 ms 时，视觉只请求 `mode=0`；单纯预测不刷新观测时间。100 ms 沿用跟踪断帧界限，不是实测安全阈值。`capture` 和 `calibrate_input` 仍用原始图像时间；共用的 `q()` 查不到对应姿态时会报错，不再无限等。
+
+**拔线不能靠视觉停控。** `twitch_gimbal` 的 `Laser_Deal()` 超时只关激光；串口接收没有以帧长度和 CRC 同时作为放行条件，也没有给自动控制和发射请求统一设置有效期。先断开发射机构再联调。自动颜色依赖上游 CAN2 `0x558` 的 bit0，当前 `track()` 对 0 留红、1 留蓝，红蓝定义仍需发送端确认。电控写入的 24.4 是固定值，计数未接实际发弹反馈。
+
 | 旧文件名 | 现在打开哪个文件 | 主要看什么 |
 | --- | --- | --- |
 | `rb_auto_aim_debug.cpp` | [src/RobotMain.cpp](src/RobotMain.cpp) | 程序从哪开始，相机、串口和两个线程怎么配合 |
+| 原主程序中的调试代码 | [src/RobotDebug.cpp](src/RobotDebug.cpp) | 画面上的方框、速度线和调试曲线从哪来 |
 | `yolo.cpp` | [vision/detection/YoloSelector.cpp](vision/detection/YoloSelector.cpp) | 根据配置选哪个模型识别装甲板 |
 | `armor.cpp` | [vision/detection/ArmorData.cpp](vision/detection/ArmorData.cpp) | 一块装甲板的角点、中心和尺寸怎么算 |
 | `classifier.cpp` | [vision/detection/NumberClassifier.cpp](vision/detection/NumberClassifier.cpp) | 装甲板上是几号 |

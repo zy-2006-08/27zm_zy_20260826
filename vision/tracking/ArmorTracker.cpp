@@ -10,6 +10,14 @@
 
 namespace auto_aim
 {
+  static bool closer_to_image_center(const Armor & a, const Armor & b)
+  {
+    cv::Point2f img_center(1440 / 2, 1080 / 2);  // TODO
+    auto distance_1 = cv::norm(a.center - img_center);
+    auto distance_2 = cv::norm(b.center - img_center);
+    return distance_1 < distance_2;
+  }
+
   Tracker::Tracker(const std::string & config_path, Solver * solver)
   : solver_{solver}, detect_count_(0), temp_lost_count_(0), state_{"lost"}, last_timestamp_(std::chrono::steady_clock::now())
   {
@@ -98,12 +106,7 @@ namespace auto_aim
     // });
 
     // 优先选择靠近图像中心的装甲板
-    armors.sort([](const Armor & a, const Armor & b) {
-      cv::Point2f img_center(1440 / 2, 1080 / 2);  // TODO
-      auto distance_1 = cv::norm(a.center - img_center);
-      auto distance_2 = cv::norm(b.center - img_center);
-      return distance_1 < distance_2;
-    });
+    armors.sort(closer_to_image_center);
 
     // 按优先级排序，优先级最高在首位(优先级越高数字越小，1的优先级最高)
     armors.sort([](const auto_aim::Armor & a, const auto_aim::Armor & b) { return a.priority < b.priority; });
@@ -173,12 +176,7 @@ namespace auto_aim
     // });
 
     // 优先选择靠近图像中心的装甲板
-    armors.sort([](const Armor & a, const Armor & b) {
-      cv::Point2f img_center(1440 / 2, 1080 / 2);  // TODO
-      auto distance_1 = cv::norm(a.center - img_center);
-      auto distance_2 = cv::norm(b.center - img_center);
-      return distance_1 < distance_2;
-    });
+    armors.sort(closer_to_image_center);
 
     // 按优先级排序，优先级最高在首位(优先级越高数字越小，1的优先级最高)
     // armors.sort(
@@ -209,7 +207,9 @@ namespace auto_aim
       }
       else
       {
-        if (target_.name == armors.front().name && target_.armor_type == armors.front().type)
+        if (
+          armors.empty() ||
+          (target_.name == armors.front().name && target_.armor_type == armors.front().type))
         {
           found = update_target(armors, t);
         }
@@ -272,12 +272,7 @@ namespace auto_aim
     // });
 
     // 优先选择靠近图像中心的装甲板
-    armors.sort([](const Armor & a, const Armor & b) {
-      cv::Point2f img_center(1440 / 2, 1080 / 2);  // TODO
-      auto distance_1 = cv::norm(a.center - img_center);
-      auto distance_2 = cv::norm(b.center - img_center);
-      return distance_1 < distance_2;
-    });
+    armors.sort(closer_to_image_center);
 
     // 按优先级排序，优先级最高在首位(优先级越高数字越小，1的优先级最高)
     // armors.sort(

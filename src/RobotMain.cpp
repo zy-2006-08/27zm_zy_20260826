@@ -3,12 +3,14 @@
 
 #include <atomic>
 #include <chrono>              // C++ 的时间库
-#include <nlohmann/json.hpp>   //JSON 库。JSON 就是一种文本格式的数据打包方式，长这样：{"yaw": 12.3, "pitch": 4.5}。这里用来把调试数据打包，发给画曲线的工具（类似上位机示波器）。
+#include <optional>
 #include <opencv2/opencv.hpp>  //OpenCV，图像处理库。OpenCV 是什么：一个装满了" 图像操作函数"的工具箱。读图、画线、画圆、缩放、显示窗口，全靠它
 #include <thread>              //线程库
  
 //#include <xxx> 是"系统/第三方库"，#include "xxx" 是"本工程自己的文件"。
 
+#include "FrameTiming.hpp"
+#include "RobotDebug.hpp"
 #include "hardware/camera.hpp"                       // 第 9 行：相机驱动，负责从大恒相机取图
 #include "hardware/gimbal/gimbal.hpp"                // 第 10 行：串口通信，跟你的 C 板收发数据
 #include "vision/detection/TraditionalDetector.hpp"  // 传统 CV 装甲板识别器
@@ -44,16 +46,27 @@ int main(int argc, char * argv[])
     return 0;
   }
 
-  io::Gimbal gimbal(config_path);  //创建云台通信对象，这是你最熟的部分。它内部：
-                                   // 打开串口（设备名和波特率从 yaml 读）
-                                   // 开一条后台接收线程，不停地从串口读 29 字节的包，校验帧头 0x5A 0x53 和 CRC16，解出 mode、color、四元数 q[4]、bullet_speed、bullet_count
-                                   // 把每一帧的四元数 + 收包时间戳压进一个长度 1000 的队列，供后面按时间查询
-                                   // ⚠️ 它的构造函数末尾会等第一帧数据，所以 C 板不通电 / 串口没插，这个程序会卡死在第 45 行。这是最常见的"程序没反应"原因。
+  const auto cfg = tools::load(config_path);
+  if (cfg["rmuc_2027"] && cfg["rmuc_2027"].as<bool>())
+  {
+    tools::logger()->error("2027 目前只验证识别，请用 detect_test -y；尚未验证新板模型和尺寸。");
+    return 1;
+  }
+  const double offset_ms = cfg["camera_gimbal_offset_ms"] ? cfg["camera_gimbal_offset_ms"].as<double>() : 3.0;
+  if (!std::isfinite(offset_ms) || offset_ms < 0 || offset_ms >= frame_timing::max_age.count())
+  {
+    tools::logger()->error("camera_gimbal_offset_ms 必须在 [0, 100) ms 范围内");
+    return 1;
+  }
+  const auto offset = std::chrono::duration_cast<frame_timing::Clock::duration>(std::chrono::duration<double, std::milli>(offset_ms));
+  tools::logger()->info("[对时] 姿态查询时间 = 图像接收时间 - {:.3f} ms", offset_ms);
+
+  // 接收线程校验 29 字节的姿态包，记录小电脑收包时间，不是 BMI088 采样时间。
+  io::Gimbal gimbal(config_path);
   io::Camera camera(config_path);  //打开相机。会自动探测是大恒还是海康，按 yaml 里的曝光、增益、gamma 去配置传感器。
 
   // yolo_debug: 是否打开 YOLO 检测框调试窗口(每帧克隆整张图再 imshow, 约 2~6ms)。
   // 默认关闭保帧率; 调识别时在 yaml 里加 yolo_debug: true 即可打开。
-  const auto cfg = tools::load(config_path);
   const bool yolo_debug = cfg["yolo_debug"] ? cfg["yolo_debug"].as<bool>() : false;
   auto_aim::YOLO yolo(config_path, yolo_debug);  //true 通常是 "debug 模式"开关，会让它多画点东西/多打日志
   auto_aim::Detector detector(config_path, true);
@@ -67,8 +80,14 @@ int main(int argc, char * argv[])
                                            // 弹道解算：子弹飞行有时间、有重力下坠、有空气阻力。所以不能瞄"目标现在在哪"，要瞄"子弹飞到那儿时目标会在哪"。这里用 MPC（模型预测控制）解出一条云台运动轨迹。
                                            // 火控决策：判断当前枪口是不是对准了，对准了才置 fire = true。
 
-  tools::ThreadSafeQueue<std::optional<auto_aim::Target>, true> target_queue(1);  //这三个设定合起来是什么意思：这不是一个"缓冲队列"，而是一个只保存最新值的信箱。视觉线程每算出一个目标就往里塞，塞满了就把旧的挤掉。规划线程随时来取，永远拿到最新的那一个，绝不会拿到几百毫秒前的陈旧数据。
-  target_queue.push(std::nullopt);                                                //必须有这行
+  // 容量为 1 只保证读到最新值，不保证这个值还新鲜。
+  tools::ThreadSafeQueue<std::optional<auto_aim::Target>, true> target_queue(1);
+  target_queue.push(std::nullopt);
+  std::atomic<frame_timing::Time> invalidated{frame_timing::Time{}};
+
+  // 反向信箱只传已完成的调试快照。先放空值，首帧绘图不用等规划线程。
+  tools::ThreadSafeQueue<std::optional<Eigen::Vector4d>, true> debug_aim_queue(1);
+  debug_aim_queue.push(std::nullopt);
 
   // ============================================================================
   // 【实机主程序的双线程结构】
@@ -77,36 +96,32 @@ int main(int argc, char * argv[])
   //   视觉线程（下面的 while(!exiter.exit()) 主循环）
   //     节奏 = 相机帧率，取到图才干活。做识别 -> 解算 -> 跟踪，把 Target 塞进队列。
   //
-  //   plan_thread（本线程）
-  //     节奏 = 固定 5ms（200Hz），与相机无关。每轮都重新做弹道规划并发送云台指令。
+  //   plan_thread（规划线程）
+  //     每轮计算、发送指令后休眠 5ms，实际周期还包括计算和通信耗时。
   //
-  // 【为什么必须拆开】相机大约 100~200fp
-  // s，但云台控制需要更高、更稳定的更新率。
+  // 【为什么拆开】识别耗时会波动，规划线程不必等下一帧图像。
   // 如果规划跟着视觉走，一旦某帧识别慢了或丢帧，云台指令就会跟着卡顿，
   // 表现为准星一顿一顿。拆开后即使**没有新的一帧图像**，本线程也会用 EKF 把目标
-  // 往前预测到当前时刻再重新规划，所以指令始终是平滑连续的。
+  // 往前预测到当前时刻再重新规划；观测或姿态过期则不再请求控制。
   // 电控类比：视觉线程像"传感器采样任务"，plan_thread 像固定周期的控制中断，
   // 两者用一个共享变量解耦——只是这里的共享变量做了线程安全封装。
   // ============================================================================
   std::atomic<bool> quit = false;  //线程退出标志。用 atomic 因为主线程写它、plan_thread 读它。等于 volatile bool，但保证了原子性。
   auto plan_thread = std::thread([&]() {
-    auto t0 = std::chrono::steady_clock::now();  //记下线程启动时刻，作为"零点"。后面第 112 行画曲线时用 当前时刻 - t0 得到相对秒数当横轴。
+    auto t0 = std::chrono::steady_clock::now();  // 调试曲线横轴的时间零点。
     uint16_t last_bullet_count = 0;              //记住上一轮的子弹计数，用来检测"是不是刚打出去一发"
 
     while (!quit)
     {
-      //敌人在哪
-      auto target = target_queue.front();  //从信箱里"看一眼"最新目标。注意是 front() 不是 pop()——只看不取走。所以只要视觉线程不塞新的，这里每 5ms 都会拿到同一个目标，然后靠后面的预测把它推到当前时刻。
-      //我的炮口现在朝哪、弹速多少                                     // target 的类型是 std::optional<Target>，可能有值也可能没值。
-      auto gs = gimbal.state();            //读一份云台当前状态的快照（内部加锁拷贝，所以是安全的）。gs 里有：yaw/pitch（单位度，注意，gimbal.cpp 里已经乘过 57.3）、bullet_speed、bullet_count、mode、enemy_color。
+      auto target = target_queue.front();  // 只读不弹出，同一观测可能用多轮。
+      const auto gs = gimbal.state();
+      const auto usable = [&] {
+        return target && frame_timing::usable(frame_timing::Clock::now(), target->last_measurement(), gs.received_at, invalidated.load());
+      };
+      if (!usable()) target.reset();
 
       //MPC预测以及+自家火控
-      auto plan = planner.plan(target, gs.bullet_speed, gs.yaw, auto_aim::Planner::ShootStrategy::rbSuppressiveFire);  //核心一行。把目标、弹速、当前云台 yaw、开火策略交给规划器，得到一个 Plan 结构体。
-                                                                                                                       // 看 AimPlanner.hpp 里这个函数的实现，它内部依次做：
-                                                                                                                       // 如果 target 没值，直接返回 {false}（control = false，其余全 0）——即"不控制云台"
-                                                                                                                       // 根据目标自转速度选一个延迟时间（转得快用 high_speed_delay_time_，慢用 low_speed_delay_time_）。这个延迟代表"从现在到子弹真正出膛的总延时"
-                                                                                                                       // target->predict(future) —— 用 EKF 把目标状态推进到未来那个时刻
-                                                                                                                       // 按策略 rbSuppressiveFire 走 rbplan()，算出云台目标角和是否开火
+      auto plan = planner.plan(target, gs.bullet_speed, gs.yaw, auto_aim::Planner::ShootStrategy::rbSuppressiveFire);
 
       // 1. 设置默认值
       uint8_t name = 0;
@@ -122,7 +137,6 @@ int main(int argc, char * argv[])
 
       //   // tools::logger()->info("{},{},{}", name,tx,ty);
       // }
-      // 发串口。这是整个视觉程序唯一的输出。
       // ==================== pitch 坐标约定转换 + 行程限幅 ====================
       // 【为什么要取反】
       // 视觉 plan.pitch 来自弹道解算 asin(...)（tools/trajectory.cpp）, 抬枪补偿重力,
@@ -164,9 +178,20 @@ int main(int argc, char * argv[])
       if (plan.control && (-plan.pitch < PITCH_MIN_RAD || -plan.pitch > PITCH_MAX_RAD))
         tools::logger()->warn("[pitch] 越界被限幅: 请求 {:.2f} deg, 实发 {:.2f} deg", -plan.pitch * 57.2958f, tx_pitch * 57.2958f);
 
+      // 计算或日志也可能阻塞。发送前复查，不能把过期结果发成 mode 1/2。
+      if (plan.control && !usable())
+      {
+        plan = {};
+        tx_pitch = tx_pitch_vel = tx_pitch_acc = 0;
+        target.reset();
+      }
       // 发串口。这是整个视觉程序唯一的输出。
       // 注意: 末尾 tx / ty / name 是原有的(已被电控协议忽略的)参数, 与 tx_pitch 无关。
       gimbal.sb_send(plan.control, plan.fire, plan.yaw, plan.yaw_vel, plan.yaw_acc, tx_pitch, tx_pitch_vel, tx_pitch_acc, tx, ty, name);
+      if (plan.control)
+        debug_aim_queue.push(planner.debug_xyza);
+      else
+        debug_aim_queue.push(std::nullopt);
 
       // ===== CMDPROBE (临时诊断, 可整段删除) =====
       // 50Hz 记录"发出去的指令"和"云台实际角度", 用来判断震动是视觉乱发还是电控跟不上。
@@ -225,58 +250,7 @@ int main(int argc, char * argv[])
       }
       // ===== /FIREPROBE =====
 
-      nlohmann::json data;
-      data["t"] = tools::delta_time(std::chrono::steady_clock::now(), t0);
-
-      data["gimbal_yaw"] = gs.yaw;
-      data["gimbal_yaw_vel"] = gs.yaw_vel;
-      data["gimbal_pitch"] = gs.pitch;
-      data["gimbal_pitch_vel"] = gs.pitch_vel;
-      data["q2yaw"] = gs.q2yaw;
-      data["q2pitch"] = gs.pitch;
-
-      if (target.has_value())
-      {
-        data["plan_mode"] = plan.control ? (plan.fire ? 2 : 1) : 0;
-        data["plan_yaw"] = plan.yaw / CV_PI * 180.;
-        data["plan_yaw_vel"] = plan.yaw_vel;
-        data["plan_yaw_acc"] = plan.yaw_acc;
-
-        data["plan_pitch"] = plan.pitch * 57.3;  // 弹道原始值（正 = 抬头）
-        // 实际发给电控的值（负 = 抬头, 已取反并限幅）。第一步就看这两条:
-        // plan_pitch 应为 +8 左右, tx_pitch 应为 -8 左右。
-        data["tx_pitch"] = tx_pitch * 57.3;
-        data["plan_pitch_vel"] = plan.pitch_vel;
-        data["plan_pitch_acc"] = plan.pitch_acc;
-
-        data["fire"] = plan.fire ? 1 : 0;
-        data["fired"] = fired ? 1 : 0;
-
-        // ★单位: plan.target_* 是弧度, 必须乘 57.3 转成度。
-        //   否则和同图的 plan_yaw / plan_pitch (已转度) 差 57 倍, 曲线看起来
-        //   "压在 0 附近不动", 会被误判成 MPC 参考轨迹恒为 0 / 求解器发散。
-        data["target_yaw"] = plan.target_yaw * 57.3;
-        data["target_pitch"] = plan.target_pitch * 57.3;
-        data["target_z"] = target->ekf_x()[4];   //z
-        data["target_vz"] = target->ekf_x()[5];  //vz
-        data["tower_h1"] = target->tower_armor_hs[0];
-        data["tower_h2"] = target->tower_armor_hs[1];
-        data["tower_h3"] = target->tower_armor_hs[2];
-        data["tower_armor_h"] = target->tower_armor_h;
-
-        const auto ekf_satic = target->ekf_x();
-        data["ekf_x"] = ekf_satic(0);
-        data["ekf_vx"] = ekf_satic(1);
-        data["ekf_y"] = ekf_satic(2);
-        data["ekf_vy"] = ekf_satic(3);
-        data["ekf_z"] = ekf_satic(4);
-        data["ekf_vz"] = ekf_satic(5);
-        data["ekf_yaw"] = ekf_satic(6) * 57.3;
-        data["ekf_vyaw"] = ekf_satic(7) * 57.3;
-        data["ekf_r"] = ekf_satic(8);
-      }
-
-      plotter.plot(data);
+      robot_debug::plot_plan(plotter, tools::delta_time(std::chrono::steady_clock::now(), t0), gs, plan, target, tx_pitch, fired);
 
       std::this_thread::sleep_for(5ms);
     }
@@ -286,19 +260,33 @@ int main(int argc, char * argv[])
   std::chrono::steady_clock::time_point t;
   std::chrono::steady_clock::time_point last_t;
 
-  // 视觉线程（主线程）。节奏由相机决定：camera.read 阻塞等下一帧。
-  while (!exiter.exit())  //主循环，直到你按 Ctrl+C。
+  auto last_timing_log = frame_timing::Clock::now();
+  int dropped = 0;
+  while (!exiter.exit())
   {
-    camera.read(img, t);  //取一帧图。这行会阻塞——等到相机真的吐出一帧才返回。所以整个循环的节奏由相机帧率决定。
-    // 取 t-3ms 时刻的云台姿态：图像有曝光和传输延迟，所以要用"稍早一点"的姿态才对得上这帧画面。
-    // 这 3ms 是实测的经验值，姿态队列会按时间戳插值（见 hardware/gimbal 的 q()）。
-    auto q = gimbal.q(t - 3ms);  //取 t 减 3ms 时刻的云台姿态四元数
-
-    // 必须先喂姿态再做识别，顺序不能反
-    solver.set_R_gimbal2world(q);  //把这一帧的云台姿态喂给解算器。顺序绝对不能反——必须在 detect 之前。
-                                   // 这行的意义：PnP 只能算出"装甲板相对相机的位置"。但云台在转，相机跟着转，所以相机坐标系是动的。要把结果转到固定的世界坐标系（这样车的运动才是连续可预测的，EKF 才能工作），就需要知道"相机现在朝哪"。这个四元数就是那个旋转关系。
-                                   // R_gimbal2world = "从云台坐标系到世界坐标系的旋转矩阵"。命名规范是 R_A2B 表示"把 A 系的向量转到 B 系"。
-                                   // 为什么必须在 detect 之前：detect → 内部调 solver 做 PnP → solver 用当前设的 R 转世界系。如果先 detect 再设 R，用的就是上一帧的姿态，云台转得快时误差巨大。
+    if (!camera.try_read(img, t))
+    {
+      std::this_thread::sleep_for(1ms);  // 无图也能响应 Ctrl+C，规划线程独立检查超时。
+      continue;
+    }
+    const auto start = frame_timing::Clock::now();
+    auto pose = gimbal.try_q(t - offset, frame_timing::pose_wait);
+    const auto aligned = frame_timing::Clock::now();
+    if (!pose || !frame_timing::fresh(aligned, t))
+    {
+      invalidated.store(t);
+      target_queue.push(std::nullopt);
+      ++dropped;
+      if (aligned - last_timing_log >= 2s)
+      {
+        tools::logger()->warn("[对时] 姿态缺失或图像过期，已丢弃 {} 帧", dropped);
+        dropped = 0;
+        last_timing_log = aligned;
+      }
+      continue;
+    }
+    const auto & q = *pose;
+    solver.set_R_gimbal2world(q);  // 仅姿态查询补偏移，跟踪仍用原图像时间 t。
     // ★2026-09-27: 由传统CV 切换为 YOLOv8 神经网络识别。
     //
     // 【为什么换】实测传统CV 在旋转的四块装甲板上识别率只有 30~40%,
@@ -323,6 +311,15 @@ int main(int argc, char * argv[])
     auto armors = yolo.detect(img);            //识别装甲板。返回 std::list<Armor> —— 这一帧找到的所有装甲板的链表。
 
     auto targets = tracker.track(armors, t);
+    const auto tracked = frame_timing::Clock::now();
+    if (tracked - last_timing_log >= 2s)
+    {
+      tools::logger()->info("[对时] 本帧取图延迟 {:.2f} ms，等姿态 {:.2f} ms，收图至跟踪 {:.2f} ms，期间丢弃 {} 帧",
+                            tools::delta_time(start, t) * 1e3, tools::delta_time(aligned, start) * 1e3,
+                            tools::delta_time(tracked, t) * 1e3, dropped);
+      dropped = 0;
+      last_timing_log = tracked;
+    }
 
     // ===== RAWPROBE (临时诊断, 可整段删除) =====
     // ★上一版把这段放在 detector.detect() 之前, 那时 solve() 还没跑,
@@ -394,144 +391,25 @@ int main(int argc, char * argv[])
     // {0, 128, 255}：颜色，BGR 顺序（不是 RGB）。B=0, G=128, R=255 → 橙色。下一行 {0,255,255} → B=0,G=255,R=255 → 黄色。
     tools::draw_text(img, fmt::format("rb_Yaw {:.2f}", yaw_deg), {40, 40}, {0, 128, 255});
     tools::draw_text(img, fmt::format("rb_Pitch {:.2f}", pitch_deg), {40, 80}, {0, 255, 255});
-    // std::cout << "Roll: " << roll_deg << std::endl;
-    //画 EKF 调试信息
-      if (!targets.empty())
-      { 
-      target_queue.push(targets.front());//有目标的话，把第一个目标塞进信箱交给 plan_thread
 
-      auto & target = targets.front();
-
-      // 获取EKF状态向量
-      Eigen::VectorXd ekf_x = target.getEKFXest();
-
-      // 取出 x, y, z 组成整车旋转中心的三维世界坐标。注意下标是 0、2、4（因为位置速度交错排列）。
-      // 注意这是旋转中心，不是装甲板。小陀螺时装甲板绕着这个中心转。
-      Eigen::Vector3d center_world(ekf_x[0], ekf_x[2], ekf_x[4]);
-
-      //*纯粹为了画一根"速度箭头"*：算出"如果按当前速度匀速走 0.5 秒，中心会到哪"，然后画一条从中心到那个点的线，线的长短方向就直观表示了速度。
-      double dt = 0.5;            // 预测时间
-      double scale_factor = 1.0; 
-      Eigen::Vector3d velocity(ekf_x[1], ekf_x[3], ekf_x[5]);
-      Eigen::Vector3d pred_center = center_world + velocity * dt * scale_factor;
-
-      // 同理画一根表示自转角速度的线：从中心往 z 方向（高度方向）伸出 w * 0.1 那么长。转得快线就长，方向（上/下）表示转向。
-      double w = ekf_x[7];  // 判断小陀螺的关键量。经验上超过某个阈值就认为在转陀螺，要切换打法。
-      Eigen::Vector3d v_yaw_axis_tvec = center_world;
-      v_yaw_axis_tvec[2] += w * 0.1;  // 在y方向加上角速度的影响
-
-      double speed_magnitude = std::sqrt(ekf_x[1] * ekf_x[1] + ekf_x[3] * ekf_x[3] + ekf_x[5] * ekf_x[5]);
-
-      // std::cout << "角速度大小: " << w * 57.3 << " °/s" << std::endl;
-      // 5. 输出速度大小到控制台
-      // std::cout << "速度大小: " << speed_magnitude << " m/s" << std::endl;
-
-      // 4. 将世界坐标转换为图像坐标
-      // 这里需要将世界坐标转换为相机坐标，然后再投影到图像
-      // 假设solver有一个将世界坐标转换为图像坐标的函数
-      // 如果没有，你可以创建一个简单的投影函数
-
-      // 方法1: 如果solver有直接投影点的函数
-      // auto center_img = solver.reproject_point(center_world);
-      // auto pred_point_img = solver.reproject_point(pred_center);
-      // auto v_yaw_axis_point_img = solver.reproject_point(v_yaw_axis_tvec);
-
-      // 重投影：把三维世界坐标算回图像上的像素坐标。
-      // 这是 PnP 的逆运算。PnP 是"像素 → 三维"，重投影是"三维 → 像素"。做重投影的目的就是验证解算对不对：如果 EKF 估计准确，画出来的框会稳稳贴在真实装甲板上；如果框飘在旁边，就说明解算或跟踪有问题。这是调自瞄最直观的验证手段。
-      auto center_img = solver.reproject_armor(center_world, 0.0, target.armor_type, target.name);
-      auto pred_point_img = solver.reproject_armor(pred_center, 0.0, target.armor_type, target.name);
-      auto v_yaw_axis_point_img = solver.reproject_armor(v_yaw_axis_tvec, 0.0, target.armor_type, target.name);
-
-      //判空保护，必须有
-      if (!center_img.empty() && !pred_point_img.empty())
-      {
-        // 绘制旋转中心
-        cv::circle(img, center_img[0], 5, cv::Scalar(51, 153, 237), -1);
-
-        // 绘制预测点（速度方向）
-        cv::circle(img, pred_point_img[0], 8, cv::Scalar(0, 0, 255), -1);
-
-        // 绘制速度方向线
-        cv::line(img, center_img[0], pred_point_img[0], cv::Scalar(0, 255, 255), 2);
-
-        // 绘制角速度方向线
-        if (!v_yaw_axis_point_img.empty())
-        {
-          cv::line(img, center_img[0], v_yaw_axis_point_img[0], cv::Scalar(0, 255, 0), 2);
-        }
-      }
-    }
-    // *没有目标时，往信箱塞一个"空"*。
-    // 这行很重要：如果不塞，plan_thread 会一直拿到最后一次的目标，目标丢了云台还在追着一个不存在的东西转。塞 nullopt 之后，planner.plan 第一行就 return {false}，云台停止控制。
-    else
-      target_queue.push(std::nullopt);
-
-    if (!targets.empty())//  有shi
+    if (!targets.empty())
     {
-      auto target = targets.front();
-
-      // 当前帧target更新后
-      std::vector<Eigen::Vector4d> armor_xyza_list = target.armor_xyza_list();
-      for (const Eigen::Vector4d & xyza : armor_xyza_list)
-      {
-        auto image_points = solver.reproject_armor(xyza.head(3), xyza[3], target.armor_type, target.name);
-        tools::draw_points(img, image_points, {235, 206, 135});
-      }
-
-      Eigen::Vector4d aim_xyza = planner.debug_xyza;
-      auto image_points = solver.reproject_armor(aim_xyza.head(3), aim_xyza[3], target.armor_type, target.name);
-      tools::draw_points(img, image_points, {0, 0, 255});
-
-      // ===== PROBE (临时诊断, 可整段删除) =====
-      // 目的: 定量分辨红框飘移的来源。
-      //   obs_* = armor_xyza_list()[last_id] —— 当前帧 EKF 观测位置, 就是淡蓝框画的点
-      //   aim_* = planner.debug_xyza        —— 红框画的点。注意它在一次 rbplan 里会被
-      //                                        rbget_trajectory 覆盖 102 次, 最终留下的是
-      //                                        目标被 predict() 外推到 +0.5s 后的位置。
-      // 静止装甲板 + 手动转云台时:
-      //   若 obs_* 稳定而 aim_* 飘  -> 解算(R_gimbal2world)没问题, 是 predict 外推放大噪声
-      //   若 obs_* 也跟着飘        -> 解算链本身有问题(轴/符号/时间戳)
-      {
-        const auto & obs = armor_xyza_list[target.last_id];
-        auto gp = tools::eulers(q, 2, 1, 0)[1] * 57.2958;  // 本帧使用的云台 pitch(度)
-        // ★2026-10-05 平移诊断: EKF 中心位置/速度。状态 [x,vx,y,vy,z,vz,yaw,vyaw,r,dr,dz]
-        //   v_lat = 垂直于视线的横向速度(左右平移, 影响 yaw 提前量); v_rad = 沿视线的径向速度(靠近/远离)
-        const auto ekx = target.ekf_x();
-        const double los = std::atan2(ekx(2), ekx(0));
-        const double v_rad = ekx(1) * std::cos(los) + ekx(3) * std::sin(los);
-        const double v_lat = -ekx(1) * std::sin(los) + ekx(3) * std::cos(los);
-        tools::logger()->info(
-          "PROBE gp={:.2f} obs=({:.4f},{:.4f},{:.4f},a={:.2f}) aim=({:.4f},{:.4f},{:.4f},a={:.2f}) "
-          "d_obs_aim=({:.4f},{:.4f},{:.4f}) vyaw={:.3f} r={:.3f} last_id={} "
-          "cx={:.3f} cy={:.3f} vx={:.3f} vy={:.3f} v={:.3f} v_lat={:.3f} v_rad={:.3f}",
-          gp, obs(0), obs(1), obs(2), obs(3) * 57.2958,
-          aim_xyza(0), aim_xyza(1), aim_xyza(2), aim_xyza(3) * 57.2958,
-          aim_xyza(0) - obs(0), aim_xyza(1) - obs(1), aim_xyza(2) - obs(2),
-          target.ekf_x()(7), target.ekf_x()(8), target.last_id,
-          ekx(0), ekx(2), ekx(1), ekx(3), std::hypot(ekx(1), ekx(3)), v_lat, v_rad);
-      }
-      // ===== /PROBE =====
+      target_queue.push(targets.front());
+      robot_debug::draw_target(img, solver, targets.front(), q, debug_aim_queue.front());
     }
-    // 所以画面上的颜色约定是：
-    // - 淡蓝框 = 所有装甲板的估计位置
-    // - 红框 = 规划器决定要打的那一块
-    // - 橙点 = 整车旋转中心
-    // - 黄线 = 速度方向    
-    // - 绿线 = 自转角速度大小
+    else
+    {
+      // 丢失目标后清空信箱，避免规划线程继续使用上次的目标。
+      target_queue.push(std::nullopt);
+    }
+
     cv::resize(img, img, {}, 0.5, 0.5);  // 显示时缩小图片尺寸
     cv::imshow("reprojection", img);
     auto key = cv::waitKey(1);//这行有两个作用，第二个很多人不知道：
     // 等 1 毫秒看有没有按键，返回按键的 ASCII 码（没按返回 -1）
     // 它同时负责刷新窗口。OpenCV 的 imshow 只是提交图像，真正的绘制发生在 waitKey 里。没有 waitKey，窗口会一片空白或卡死。 这是 OpenCV 的固定套路：imshow 后面必须跟 waitKey。
     if (key == 'q') break;
-    if (key == 'r')
-    {  //TUDO :右键手动更改
-      io::GimbalState * g_demo = gimbal.set_state_();
-      g_demo->mode = !g_demo->mode;
-    }
-    // if(key == 's') {
-    //   stopkey = !stopkey;
-    // }
+    if (key == 'r') gimbal.toggle_debug_mode();
   }
   quit = true;
   if (plan_thread.joinable()) plan_thread.join();

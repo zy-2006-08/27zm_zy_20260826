@@ -4,6 +4,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <filesystem>
+#include <stdexcept>
 
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
@@ -13,6 +14,8 @@ namespace auto_aim
   YOLO11::YOLO11(const std::string & config_path, bool debug) : debug_(debug), detector_(config_path, false)
   {
     auto yaml = YAML::LoadFile(config_path);
+    if (yaml["rmuc_2027"] && yaml["rmuc_2027"].as<bool>())
+      throw std::runtime_error("yolo11 不支持 rmuc_2027，请使用 yolov8");
 
     model_path_ = yaml["yolo11_model_path"].as<std::string>();
     device_ = yaml["device"].as<std::string>();

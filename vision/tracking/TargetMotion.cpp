@@ -92,27 +92,12 @@ namespace auto_aim
     ekf_ = tools::ExtendedKalmanFilter(x0, P0, x_add);
   }
 
+  // 预测：从上一次的状态推算到指定时刻，还没有用新一帧的观测修正。
   void Target::predict(std::chrono::steady_clock::time_point t)
   {
     auto dt = tools::delta_time(t, t_);
     predict(dt);
     t_ = t;
-  }
-
-  void Target::apply_center_accel(double ax, double ay, double T)
-  {
-    ekf_.x[0] += 0.5 * ax * T * T;
-    ekf_.x[2] += 0.5 * ay * T * T;
-    ekf_.x[1] += ax * T;
-    ekf_.x[3] += ay * T;
-  }
-
-  void Target::shift_center(double dx, double dy, double dvx, double dvy)
-  {
-    ekf_.x[0] += dx;
-    ekf_.x[2] += dy;
-    ekf_.x[1] += dvx;
-    ekf_.x[3] += dvy;
   }
 
   void Target::predict(double dt)
@@ -256,6 +241,7 @@ namespace auto_aim
     ekf_.predict(F, Q, f);
   }
 
+  // 观测更新：先匹配装甲板，再用 update_ypda 修正预测值。
   void Target::update(const Armor & armor)
   {
     int id = 0;
@@ -607,6 +593,23 @@ namespace auto_aim
       if (std::abs(dv) > gap_vyaw_cfg.max_dvyaw) ekf_.x[7] = vyaw_prior + std::copysign(gap_vyaw_cfg.max_dvyaw, dv);
     }
     last_update_t_ = t_;
+  }
+
+  // 规划器在目标副本上做平移补偿，不改变跟踪器保存的状态。
+  void Target::apply_center_accel(double ax, double ay, double T)
+  {
+    ekf_.x[0] += 0.5 * ax * T * T;
+    ekf_.x[2] += 0.5 * ay * T * T;
+    ekf_.x[1] += ax * T;
+    ekf_.x[3] += ay * T;
+  }
+
+  void Target::shift_center(double dx, double dy, double dvx, double dvy)
+  {
+    ekf_.x[0] += dx;
+    ekf_.x[2] += dy;
+    ekf_.x[1] += dvx;
+    ekf_.x[3] += dvy;
   }
 
   // 获取 EKF 状态向量

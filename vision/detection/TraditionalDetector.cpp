@@ -318,6 +318,8 @@ namespace auto_aim
 
   bool Detector::check_type(const Armor & armor) const
   {
+    if (classifier_.rmuc_2027()) return valid_rmuc_2027(armor.name) && armor.type == ArmorType::small;
+
     auto name_ok = armor.type == ArmorType::small ? (armor.name != ArmorName::one || armor.name == ArmorName::base)
                                                   : (armor.name == ArmorName::one && armor.name != ArmorName::base);
 
@@ -366,6 +368,8 @@ namespace auto_aim
 
   ArmorType Detector::get_type(const Armor & armor)
   {
+    if (classifier_.rmuc_2027()) return ArmorType::small;
+
     /// 优先根据当前armor.ratio判断
     /// TODO: 25赛季是否还需要根据比例判断大小装甲？能否根据图案直接判断？
 

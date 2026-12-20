@@ -161,6 +161,7 @@ namespace auto_aim
     setup_pitch_solver(config_path);
   }
 
+  // 备选策略：Dynamics 和 SB。实车主程序调用的是下方的 rbplan。
   Plan Planner::plan(Target target, double bullet_speed)
   {
     // std::cout<<target.getEKFXest()[0]<<std::endl;
@@ -749,6 +750,7 @@ namespace auto_aim
     return spin_select_high_;
   }
 
+  // 实车规划入口：在跟踪结果的副本上计算云台指令，不回写跟踪器。
   Plan Planner::rbplan(Target target, double bullet_speed, double gimbal_yaw)
   {
     update_spin_select(target);
@@ -1326,6 +1328,7 @@ namespace auto_aim
     return plan;
   }
 
+  // 备选策略：rbHero。它与 rbplan 共用部分计算函数。
   Plan Planner::rbHeroplan(Target target, double bullet_speed, double gimbal_yaw)
   {
     // 0. Check bullet speed
@@ -1440,21 +1443,6 @@ namespace auto_aim
 
     return plan;
   }
-
-  // Plan Planner::plan(std::optional<Target> target, double bullet_speed, double gimbal_yaw)
-  // {
-  //   if (!target.has_value()) return {false};
-
-  //   double delay_time =
-  //     std::abs(target->ekf_x()[7]) > decision_speed_ ? high_speed_delay_time_ : low_speed_delay_time_;
-
-  //   auto future = std::chrono::steady_clock::now() + std::chrono::microseconds(int(delay_time * 1e6));
-
-  //   target->predict(future);
-
-  //   // return plan(*target, bullet_speed);
-  //   return rbplan(*target, bullet_speed, gimbal_yaw);
-  // }
 
   void Planner::setup_yaw_solver(const std::string & config_path)
   {
@@ -1841,68 +1829,6 @@ namespace auto_aim
     }
 
     return traj;
-
-    // Trajectory traj;
-
-    // auto armors = target.armor_xyza_list();
-    // if (armors.empty()) throw std::runtime_error("无装甲板");
-
-    // // 1. 调用 aim 确定本轮预测所锁定的装甲板
-    // this->rbaim(target, bullet_speed);
-    // int locked_id = this->last_selected_idx;
-
-    // // 2. 提取车辆中心状态与锁定装甲板的相对几何关系
-    // double center_x = target.ekf_x()(0);
-    // double center_y = target.ekf_x()(2);
-    // double center_z = target.ekf_x()(4);
-
-    // double armor_x = armors[locked_id][0];
-    // double armor_y = armors[locked_id][1];
-    // double armor_z = armors[locked_id][2];
-
-    // // 计算装甲板相对于车辆中心的固联 Yaw 偏角和高度差
-    // double relative_angle = std::atan2(armor_y - center_y, armor_x - center_x) - target.ekf_x()(6);
-    // double z_offset = armor_z - center_z; // 保留装甲板的独立高度
-
-    // auto get_aim_for_locked = [&](Target& t) -> Eigen::Vector2d {
-    //     double c_x = t.ekf_x()(0);
-    //     double c_y = t.ekf_x()(2);
-    //     double c_z = t.ekf_x()(4);
-    //     double v_yaw = t.ekf_x()(6);
-    //     double r = t.ekf_x()(8); // 取出半径
-
-    //     double pred_armor_x = c_x + r * std::cos(v_yaw + relative_angle);
-    //     double pred_armor_y = c_y + r * std::sin(v_yaw + relative_angle);
-    //     double pred_armor_z = c_z + z_offset;
-
-    //     auto azim = std::atan2(pred_armor_y, pred_armor_x);
-    //     double dist = std::hypot(pred_armor_x, pred_armor_y);
-    //     auto bullet_traj = tools::Trajectory(bullet_speed, dist, pred_armor_z);
-
-    //     return {tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_};
-    // };
-
-    // // 4. 生成轨迹
-    // target.predict(-DT * (HALF_HORIZON + 1));
-    // auto yaw_pitch_last = get_aim_for_locked(target);
-
-    // target.predict(DT);
-    // auto yaw_pitch = get_aim_for_locked(target);
-
-    // for (int i = 0; i < HORIZON; i++) {
-    //   target.predict(DT);
-    //   auto yaw_pitch_next = get_aim_for_locked(target);
-
-    //   auto yaw_vel = tools::limit_rad(yaw_pitch_next(0) - yaw_pitch_last(0)) / (2 * DT);
-    //   auto pitch_vel = (yaw_pitch_next(1) - yaw_pitch_last(1)) / (2 * DT);
-
-    //   traj.col(i) << tools::limit_rad(yaw_pitch(0) - yaw0), yaw_vel, yaw_pitch(1), pitch_vel;
-
-    //   yaw_pitch_last = yaw_pitch;
-    //   yaw_pitch = yaw_pitch_next;
-    // }
-
-    // return traj;
   }
 
 }  // namespace auto_aim

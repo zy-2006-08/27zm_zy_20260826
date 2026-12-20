@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <random>
+#include <stdexcept>
 
 #include "vision/detection/NumberClassifier.hpp"
 #include "tools/img_tools.hpp"
@@ -33,6 +34,8 @@ namespace auto_aim
     roi_ = cv::Rect(x, y, width, height);
     offset_ = cv::Point2f(x, y);
     use_traditional_ = yaml["use_traditional"] ? yaml["use_traditional"].as<bool>() : false;
+    if (classifier_.rmuc_2027() && use_traditional_)
+      throw std::runtime_error("rmuc_2027: 请关闭旧灯条精修 (use_traditional: false)");
     tools::logger()->warn("[YOLOV8] 传统CV角点精修: {}", use_traditional_ ? "开" : "关");
 
     save_path_ = "imgs";
@@ -238,6 +241,8 @@ namespace auto_aim
 
   bool YOLOV8::check_type(const Armor & armor) const
   {
+    if (classifier_.rmuc_2027()) return valid_rmuc_2027(armor.name) && armor.type == ArmorType::small;
+
     auto name_ok = (armor.type == ArmorType::small) ? (armor.name != ArmorName::one && armor.name != ArmorName::base)
                                                     : (armor.name != ArmorName::two && armor.name != ArmorName::sentry && armor.name != ArmorName::outpost);
 
@@ -249,20 +254,7 @@ namespace auto_aim
 
   ArmorType YOLOV8::get_type(const Armor & armor)
   {
-    // 英雄、基地只能是大装甲板
-    if (armor.name == ArmorName::one || armor.name == ArmorName::base)
-    {
-      return ArmorType::big;
-    }
-
-    // 工程、哨兵、前哨站只能是小装甲板
-    if (armor.name == ArmorName::two || armor.name == ArmorName::sentry || armor.name == ArmorName::outpost)
-    {
-      return ArmorType::small;
-    }
-
-    // 步兵假设为小装甲板
-    return ArmorType::small;
+    return yolov8_type(armor.name, classifier_.rmuc_2027());
   }
 
   cv::Point2f YOLOV8::get_center_norm(const cv::Mat & bgr_img, const cv::Point2f & center) const

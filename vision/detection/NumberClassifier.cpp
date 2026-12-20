@@ -7,6 +7,7 @@ namespace auto_aim
   Classifier::Classifier(const std::string & config_path)
   {
     auto yaml = YAML::LoadFile(config_path);
+    if (yaml["rmuc_2027"]) rmuc_2027_ = yaml["rmuc_2027"].as<bool>();
     auto model = yaml["classify_model"].as<std::string>();
     net_ = cv::dnn::readNetFromONNX(model);
     auto ovmodel = core_.read_model(model);
@@ -56,7 +57,7 @@ namespace auto_aim
     int label_id = label_point.x;
 
     armor.confidence = confidence;
-    armor.name = static_cast<ArmorName>(label_id);
+    armor.name = classifier_name(label_id, rmuc_2027_);
   }
 
   void Classifier::ovclassify(Armor & armor)
@@ -111,7 +112,7 @@ namespace auto_aim
     int label_id = label_point.x;
 
     armor.confidence = confidence;
-    armor.name = static_cast<ArmorName>(label_id);
+    armor.name = classifier_name(label_id, rmuc_2027_);
   }
 
 }  // namespace auto_aim

@@ -91,7 +91,7 @@ namespace io
     void * pRaw8Buffer = nullptr;
     void * pMirrorBuffer = nullptr;
     void * pRGBframeData = nullptr;
-    void * pGammaLut = nullptr;
+    int * pGammaLut = nullptr;
 
     // std::atomic<bool> connected_{false};
     // std::atomic<bool> capturing_{false};

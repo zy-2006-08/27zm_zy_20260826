@@ -65,6 +65,7 @@
 |---|---|---|
 | 换场地、光照变了 | `exposure_us`（3500）、`gain`（0.75）、`gamma`（0.1，大恒相机才用）、`img_gamma`（1） | 先看 `[识别率]`，不够再调。用 `camera_tuning` 现场调，按 p 存下的值要手动抄进这份 yaml。自瞄要的是灯条亮、背景黑，画面偏暗是正常的 |
 | 换了相机、串口、云台 | `camera_name`、`camera_sn`、`flip`、`mirror`、`com_port`、`gimbal_y1`、`gimbal_p2`、`gimbal_r3`、`R_gimbal2imubody` | `flip` 和 `mirror` 必须一起改 |
+| 对比电控读取时间和小电脑收包时间 | `clock_sync_debug` | 默认 `false`；仅配合支持对时的 V2 固件，详见 [联调说明](../readme.md)。不改变 `camera_gimbal_offset_ms` |
 | 换镜头、动过相机支架 | `camera_matrix`、`distort_coeffs`、`R_camera2gimbal`、`t_camera2gimbal` | 标定程序算出来的，别手改。换镜头要重标前两个，动过支架要重标后两个 |
 | 换模型、换电脑 | `yolo_name`、`yolov8_model_path`、`classify_model`、`device`、`use_traditional`、`use_roi` | `use_traditional` 保持 true，角点精修对测距很重要。同一份 yaml，x86 电脑走 OpenVINO，Jetson 走 TensorRT |
 | 别动（成套调好的） | `laser_mode`、`laser_pitch_mode`、`laser_latency` | `laser_mode` 一关，开火时机差 50 毫秒，`shoot_latency` 就要重调 |

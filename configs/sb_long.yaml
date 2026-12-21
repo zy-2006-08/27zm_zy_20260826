@@ -12,6 +12,7 @@
 
 # 旧板调车配置，不是 2027 比赛配置。偏移只在 RobotMain 查询姿态时使用，单位 ms。
 camera_gimbal_offset_ms: 3.0  # 正数向前查历史姿态，0 表示不补偿
+clock_sync_debug: false  # 只在配套电控上联调时开启；不改变姿态查询时间
 enemy_color: "auto"
 # enemy_color: "blue"
 # enemy_color: "red"

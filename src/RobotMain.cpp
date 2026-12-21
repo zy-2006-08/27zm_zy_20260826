@@ -60,8 +60,9 @@ int main(int argc, char * argv[])
   }
   const auto offset = std::chrono::duration_cast<frame_timing::Clock::duration>(std::chrono::duration<double, std::milli>(offset_ms));
   tools::logger()->info("[对时] 姿态查询时间 = 图像接收时间 - {:.3f} ms", offset_ms);
+  const bool clock_debug = cfg["clock_sync_debug"].as<bool>(false);
 
-  // V1/V2 都用小电脑收包时间对齐；V2 的电控读取时间还没换算到小电脑时钟。
+  // V1/V2 都用小电脑收包时间对齐；V2 的换算时间只用于日志对比。
   io::Gimbal gimbal(config_path);
   io::Camera camera(config_path);  //打开相机。会自动探测是大恒还是海康，按 yaml 里的曝光、增益、gamma 去配置传感器。
 
@@ -109,6 +110,8 @@ int main(int argc, char * argv[])
   std::atomic<bool> quit = false;  //线程退出标志。用 atomic 因为主线程写它、plan_thread 读它。等于 volatile bool，但保证了原子性。
   auto plan_thread = std::thread([&]() {
     auto t0 = std::chrono::steady_clock::now();  // 调试曲线横轴的时间零点。
+    auto next_probe = t0;
+    auto next_clock_log = t0 + 2s;
     uint16_t last_bullet_count = 0;              //记住上一轮的子弹计数，用来检测"是不是刚打出去一发"
 
     while (!quit)
@@ -252,7 +255,28 @@ int main(int argc, char * argv[])
 
       robot_debug::plot_plan(plotter, tools::delta_time(std::chrono::steady_clock::now(), t0), gs, plan, target, tx_pitch, fired);
 
-      std::this_thread::sleep_for(5ms);
+      if (clock_debug && !quit && frame_timing::Clock::now() >= next_probe)
+      {
+        // 电控按串口空闲分帧。把探测放在原有 5 ms 间隔里，不和控制帧连写。
+        std::this_thread::sleep_for(2ms);
+        if (!quit) gimbal.probe_clock();
+        const auto now = frame_timing::Clock::now();
+        next_probe = now + 250ms;
+        if (now >= next_clock_log)
+        {
+          next_clock_log = now + 2s;
+          if (!frame_timing::fresh(now, gs.received_at) || !gs.has_pose_time)
+            tools::logger()->warn("[时钟对比] 没有新鲜的 V2 姿态");
+          else if (!gs.mapped_pose_at)
+            tools::logger()->info("[时钟对比] 暂无有效换算，等待足够的低延迟应答");
+          else
+            tools::logger()->info("[时钟对比] 序号 {}，收包比估算的读取时刻晚 {:.3f} ms，往返 {:.3f} ms，电控走时偏差 {:.1f} ppm",
+              gs.pose_seq, tools::delta_time(gs.received_at, *gs.mapped_pose_at) * 1e3, gs.sync_rtt_us / 1e3, gs.sync_drift_ppm);
+        }
+        std::this_thread::sleep_for(3ms);
+      }
+      else
+        std::this_thread::sleep_for(5ms);
     }
   });
 

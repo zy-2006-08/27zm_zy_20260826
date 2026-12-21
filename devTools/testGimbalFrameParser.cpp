@@ -26,6 +26,8 @@ int main()
 {
   io::GimbalFrameParser parser;
   io::GimbalToVisionV2 frame;
+  io::ClockReply reply;
+  int replies = 0;
   Bytes modes;
   auto feed = [&](const Bytes & bytes) {
     std::size_t end = 0;
@@ -36,8 +38,14 @@ int main()
         assert(parser.remaining() > 0 && parser.remaining() <= sizeof(frame));
         end += parser.remaining();
       }
-      if (!parser.push(bytes[i], frame)) continue;
+      const auto kind = parser.push(bytes[i], frame, reply);
+      if (kind == io::FrameKind::None) continue;
       assert(i + 1 == end);  // serial_.read 不能等下一帧的字节。
+      if (kind == io::FrameKind::Sync)
+      {
+        ++replies;
+        continue;
+      }
       assert(frame.bullet_count == 0x1234);
       modes.push_back(frame.mode);
     }
@@ -138,4 +146,32 @@ int main()
   feed(Bytes(c.begin() + 33, c.end()));
   feed(a);
   assert(modes == Bytes{1} && !frame.pose_time_us && !frame.pose_seq);
+
+  Bytes sync(29, 0);
+  sync[0] = 0x5a;
+  sync[1] = 0x55;
+  sync[2] = 7;
+  sync[6] = 8;
+  sync[13] = 9;
+  auto finish = [&] {
+    const auto crc = tools::get_crc16(sync.data(), 27);
+    sync[27] = crc & 0xff;
+    sync[28] = crc >> 8;
+  };
+  finish();
+  modes.clear();
+  for (int i = 1; i < 29; ++i)
+  {
+    feed({0x5a, 0x54});  // 假长帧后紧接对时应答。
+    feed(Bytes(sync.begin(), sync.begin() + i));
+    assert(replies == i - 1);
+    feed(Bytes(sync.begin() + i, sync.end()));
+    assert(replies == i && reply.id == 7 && reply.t2_us == 8 && reply.t3_us == 0x09000000);
+  }
+  sync[14] = 1;
+  feed(sync);  // CRC 错误
+  finish();
+  feed(sync);  // 保留字段非零
+  feed(c);
+  assert(replies == 28 && modes == Bytes{3});
 }

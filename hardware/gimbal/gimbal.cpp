@@ -160,6 +160,31 @@ namespace io
       tools::logger()->warn("[Gimbal] Failed to write serial: {}", e.what());
     }
   }
+  void Gimbal::probe_clock()
+  {
+    try
+    {
+      std::lock_guard<std::mutex> write_lock(serial_write_mutex_);
+      ClockRequest request{};
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto now = ClockSync::Clock::now();
+        if (!state_.has_pose_time || now - state_.received_at >= std::chrono::milliseconds(100)) return;
+        request.id = ++probe_id_;
+        request.crc16 = tools::get_crc16(reinterpret_cast<const uint8_t *>(&request), offsetof(ClockRequest, crc16));
+        probe_sent_at_ = ClockSync::Clock::now();  // T1：提交给串口驱动前。
+      }
+      if (serial_.write(reinterpret_cast<const uint8_t *>(&request), sizeof(request)) == sizeof(request)) return;
+      tools::logger()->warn("[时钟对比] 对时请求未写完整");
+    }
+    catch (const std::exception & e)
+    {
+      tools::logger()->warn("[时钟对比] 发送失败: {}", e.what());
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    probe_sent_at_.reset();
+  }
+
 //                    独立线程，一直接收电控发来的数据
   void Gimbal::read_thread()
   {
@@ -192,10 +217,22 @@ namespace io
       }
       const auto t = std::chrono::steady_clock::now();
       GimbalToVisionV2 frame;
-      bool complete = false;
+      ClockReply reply;
+      auto kind = FrameKind::None;
       for (size_t i = 0; i < count; ++i)
-        if (parser_.push(bytes[i], frame)) complete = true;
-      if (!complete)
+        kind = parser_.push(bytes[i], frame, reply);
+      if (kind == FrameKind::Sync)
+      {
+        // T4：收完整帧。对时应答不能刷新姿态、控制状态或超时计时。
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (probe_sent_at_ && reply.id == probe_id_)
+        {
+          clock_sync_.add(*probe_sent_at_, reply.t2_us, reply.t3_us, t);
+          probe_sent_at_.reset();
+        }
+        continue;
+      }
+      if (kind == FrameKind::None)
       {
         error_count++;
         continue;
@@ -238,10 +275,19 @@ namespace io
       state_.enemy_color = !frame.color;
       state_.bullet_speed = frame.bullet_speed;
       state_.bullet_count = frame.bullet_count;
-      state_.has_pose_time = frame.head[1] == 0x54;
+      const bool v2 = frame.head[1] == 0x54;
+      if (!v2 && state_.has_pose_time)
+      {
+        clock_sync_.reset();
+        probe_sent_at_.reset();
+      }
+      state_.has_pose_time = v2;
       state_.pose_time_us = frame.pose_time_us;
       state_.pose_seq = frame.pose_seq;
       state_.received_at = t;
+      state_.mapped_pose_at = clock_sync_.map(frame.pose_time_us, t);
+      state_.sync_rtt_us = clock_sync_.rtt_us();
+      state_.sync_drift_ppm = clock_sync_.drift_ppm();
       history_.push(t, q);
       switch (frame.mode)
       {
@@ -279,6 +325,10 @@ namespace io
       state_.has_pose_time = false;
       state_.pose_time_us = 0;
       state_.pose_seq = 0;
+      state_.mapped_pose_at.reset();
+      state_.sync_rtt_us = state_.sync_drift_ppm = 0;
+      clock_sync_.reset();
+      probe_sent_at_.reset();
     }
     history_.clear();
     int max_retry_count = 10;

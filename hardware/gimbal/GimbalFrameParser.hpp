@@ -38,6 +38,28 @@ namespace io
   static_assert(sizeof(GimbalToVisionV2) == 35 && offsetof(GimbalToVisionV2, pose_time_us) == 27 &&
                 offsetof(GimbalToVisionV2, pose_seq) == 31 && offsetof(GimbalToVisionV2, crc16) == 33);
 
+  // 对时请求和应答等长，尽量抵消两个方向的串口传输时间。
+  struct __attribute__((packed)) ClockRequest
+  {
+    uint8_t head[2] = {0xa5, 0x51};
+    uint32_t id;
+    uint8_t reserved[21]{};
+    uint16_t crc16;
+  };
+
+  struct __attribute__((packed)) ClockReply
+  {
+    uint8_t head[2] = {0x5a, 0x55};
+    uint32_t id;
+    uint32_t t2_us;
+    uint32_t t3_us;
+    uint8_t reserved[13]{};
+    uint16_t crc16;
+  };
+  static_assert(sizeof(ClockRequest) == 29 && sizeof(ClockReply) == 29);
+
+  enum class FrameKind { None, Pose, Sync };
+
   class GimbalFrameParser
   {
   public:
@@ -45,32 +67,39 @@ namespace io
     std::size_t remaining() const
     {
       if (used_ < v1) return v1 - used_;
-      // 只剩 V2 候选；假 V2 头后面的 V1 可能先结束。
+      // 假 V2 头后面的短帧可能先结束。
       for (std::size_t i = used_ - v1 + 1; i + v1 < v2; ++i)
-        if (is_v1(i)) return i + v1 - used_;
+        if (is_short(i)) return i + v1 - used_;
       return v2 - used_;
     }
 
-    bool push(uint8_t byte, GimbalToVisionV2 & frame)
+    FrameKind push(uint8_t byte, GimbalToVisionV2 & frame, ClockReply & reply)
     {
       bytes_[used_++] = byte;
       if (used_ == v2 && tools::check_crc16(bytes_, v2))
       {
         std::memcpy(&frame, bytes_, sizeof(frame));
         reset();
-        return true;
+        return FrameKind::Pose;
       }
-      // 每个可能的 V1 结束点都立即验包，不等外层 V2 补齐。
-      if (used_ >= v1 && is_v1(used_ - v1) && tools::check_crc16(bytes_ + used_ - v1, v1))
+      if (used_ >= v1 && is_short(used_ - v1) && tools::check_crc16(bytes_ + used_ - v1, v1))
       {
         const auto * start = bytes_ + used_ - v1;
+        if (start[1] == 0x55)
+        {
+          std::memcpy(&reply, start, sizeof(reply));
+          reset();
+          for (auto byte : reply.reserved)
+            if (byte != 0) return FrameKind::None;
+          return FrameKind::Sync;
+        }
         uint8_t converted[v2]{};
         constexpr auto prefix = offsetof(GimbalToVision, crc16);
         std::memcpy(converted, start, prefix);
         std::memcpy(converted + offsetof(GimbalToVisionV2, crc16), start + prefix, sizeof(frame.crc16));
         std::memcpy(&frame, converted, sizeof(frame));
         reset();
-        return true;
+        return FrameKind::Pose;
       }
 
       // CRC 错时从下一字节找帧头，保留包内的真帧头或末尾单独的 5A。
@@ -78,7 +107,7 @@ namespace io
       while (start < used_)
       {
         const auto len = used_ - start;
-        if (bytes_[start] == 0x5a && (len == 1 || (bytes_[start + 1] == 0x53 && len < v1) ||
+        if (bytes_[start] == 0x5a && (len == 1 || (is_short(start) && len < v1) ||
                                       (bytes_[start + 1] == 0x54 && len < v2))) break;
         ++start;
       }
@@ -87,13 +116,16 @@ namespace io
         used_ -= start;
         std::memmove(bytes_, bytes_ + start, used_);
       }
-      return false;
+      return FrameKind::None;
     }
 
   private:
     static constexpr std::size_t v1 = sizeof(GimbalToVision);
     static constexpr std::size_t v2 = sizeof(GimbalToVisionV2);
-    bool is_v1(std::size_t i) const { return bytes_[i] == 0x5a && bytes_[i + 1] == 0x53; }
+    bool is_short(std::size_t i) const
+    {
+      return bytes_[i] == 0x5a && (bytes_[i + 1] == 0x53 || bytes_[i + 1] == 0x55);
+    }
     uint8_t bytes_[v2];
     std::size_t used_ = 0;
   };

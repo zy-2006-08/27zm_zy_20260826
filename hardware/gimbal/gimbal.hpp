@@ -12,6 +12,7 @@
 
 #include "serial/serial.h"
 #include "GimbalFrameParser.hpp"
+#include "ClockSync.hpp"
 #include "PoseHistory.hpp"
 
 namespace io
@@ -86,6 +87,10 @@ namespace io
     bool has_pose_time{};
     uint32_t pose_time_us{};
     uint16_t pose_seq{};
+    // 只用于对比，不作为插值或超时判断的时间依据。
+    std::optional<ClockSync::Time> mapped_pose_at;
+    double sync_rtt_us{};
+    double sync_drift_ppm{};
   };
 
   class Gimbal
@@ -95,6 +100,7 @@ namespace io
     ~Gimbal();
     GimbalMode mode() const;
     GimbalState state() const;
+    void probe_clock();
     // std::string str(GimbalMode mode) const;
     std::optional<Eigen::Quaterniond> try_q(std::chrono::steady_clock::time_point t, std::chrono::milliseconds timeout);
     // 标定接口：无法匹配时抛出异常，避免把错误姿态写入标定数据。
@@ -115,6 +121,9 @@ namespace io
     std::atomic<bool> quit_ = false;
     mutable std::mutex mutex_;
     GimbalFrameParser parser_;
+    ClockSync clock_sync_;  // 只有接收线程更新拟合结果。
+    uint32_t probe_id_ = 0;
+    std::optional<ClockSync::Time> probe_sent_at_;
     sb_VisionToGimbal sb_tx_data_;
     GimbalMode mode_ = GimbalMode::IDLE;
     GimbalState state_{};

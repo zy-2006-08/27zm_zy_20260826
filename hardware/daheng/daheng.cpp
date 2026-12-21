@@ -1,5 +1,6 @@
 // 实现文件
 #include "daheng.hpp"
+#include "../CameraClock.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -336,6 +337,7 @@ namespace io
 
     // 启动采集线程
     capture_thread_ = std::thread([this, timing]() mutable {
+      CameraClock clock;
       tools::logger()->info("Capture thread started.");
       while (!capture_quit_)
       {
@@ -360,6 +362,14 @@ namespace io
           CameraData data;
           data.img = frame;
           data.timestamp = std::chrono::steady_clock::now();
+          if (clock_diagnostics_)
+          {
+            clock.update(timing, [&]() -> int64_t {
+              if (GXSendCommand(hDevice, GX_COMMAND_TIMESTAMP_LATCH) != GX_STATUS_SUCCESS) return 0;
+              int64_t ticks = 0;
+              return GXGetInt(hDevice, GX_INT_TIMESTAMP_LATCH_VALUE, &ticks) == GX_STATUS_SUCCESS ? ticks : 0;
+            });
+          }
           data.timing = timing;
           queue_.push(data);
           // tools::logger()->info("[daheng] 相机采集到数据");

@@ -5,6 +5,7 @@
 #include <libusb-1.0/libusb.h>
 #include <string_view>
 
+#include "../CameraClock.hpp"
 #include "tools/logger.hpp"
 
 using namespace std::chrono_literals;
@@ -140,11 +141,13 @@ namespace io
       if (exposure.fCurValue != static_cast<float>(exposure_us_))
         tools::logger()->warn("海康曝光不一致：设置 {} us，读回 {} us", exposure_us_, exposure.fCurValue);
     }
-    startup.latch_available = has_latch(handle_, "DeviceTimestampLatch", "DeviceTimestamp") ||
+    const bool device_latch = has_latch(handle_, "DeviceTimestampLatch", "DeviceTimestamp");
+    startup.latch_available = device_latch ||
                               has_latch(handle_, "TimestampLatch", "TimestampLatchValue");
 
     capturing_ = true;
-    capture_thread_ = std::thread{[this, startup] {
+    capture_thread_ = std::thread{[this, startup, device_latch] {
+      CameraClock clock;
       tools::logger()->info("HikRobot's capture thread started.");
 
 
@@ -218,6 +221,16 @@ namespace io
           cv::flip(img, img, 1);  // 水平镜像
         }
 
+        if (clock_diagnostics_)
+        {
+          clock.update(timing, [&]() -> int64_t {
+            if (MV_CC_SetCommandValue(handle_, device_latch ? "DeviceTimestampLatch" : "TimestampLatch") != MV_OK)
+              return 0;
+            MVCC_INTVALUE_EX value{};
+            const char * node = device_latch ? "DeviceTimestamp" : "TimestampLatchValue";
+            return MV_CC_GetIntValueEx(handle_, node, &value) == MV_OK ? value.nCurValue : 0;
+          });
+        }
         queue_.push({img, timestamp, timing});
 
         // 4. 正常处理完毕后，释放缓存块

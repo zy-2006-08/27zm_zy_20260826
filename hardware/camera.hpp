@@ -46,6 +46,7 @@ namespace io
     virtual void resume() {}  //开启
 
     virtual void clear_camera_frame_buffer() = 0;
+    std::atomic<bool> clock_diagnostics_{false};
 
     protected:
     struct CameraData
@@ -85,6 +86,7 @@ namespace io
     static void initSDK();
     void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp, CameraTiming * timing = nullptr);
     bool try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp, CameraTiming * timing = nullptr);
+    void enable_clock_diagnostics() { camera_->clock_diagnostics_ = true; }
 
     // 新增对外调用的接口
     void pause()

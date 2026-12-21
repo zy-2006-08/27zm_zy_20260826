@@ -19,6 +19,7 @@ int main(int argc, char ** argv)
 
   tools::Exiter exiter;
   io::Camera camera("../configs/calibration.yaml");
+  if (timing_only) camera.enable_clock_diagnostics();
   cv::Mat img;
   std::chrono::steady_clock::time_point ts, last_log;
   io::CameraTiming timing;
@@ -43,7 +44,14 @@ int main(int argc, char ** argv)
                 << " Hz=" << show(timing.tick_hz) << " SDK接收us=" << us(timing.received_at.time_since_epoch())
                 << " 旧打点晚us=" << us(ts - timing.received_at) << " 打开时曝光us=" << show(timing.exposure_us)
                 << " 帧曝光原值=" << show(timing.frame_exposure_raw)
-                << " 锁存节点=" << (timing.latch_available ? "可访问" : "未确认") << std::endl;
+                << " 锁存节点=" << (timing.latch_available ? "可访问" : "未确认")
+                << " 样本=" << timing.latch_samples;
+      if (timing.mapped_at)
+        std::cout << " mapped_us=" << us(timing.mapped_at->time_since_epoch())
+                  << " lag_us=" << us(timing.received_at - *timing.mapped_at);
+      else
+        std::cout << " mapped_us=NA lag_us=NA";
+      std::cout << std::endl;
       continue;
     }
     if (!img.empty())

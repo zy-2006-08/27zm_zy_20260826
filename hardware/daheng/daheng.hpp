@@ -7,14 +7,12 @@
 #include <memory>
 #include <mutex>
 #include <opencv2/opencv.hpp>
-#include <queue>
 #include <thread>
 
 #include "DxImageProc.h"
 #include "GxIAPI.h"  // 大恒相机SDK头文件
 #include "hardware/camera.hpp"
 #include "tools/logger.hpp"
-#include "tools/thread_safe_queue.hpp"
 
 namespace io
 {
@@ -45,28 +43,16 @@ namespace io
 
     bool capture_stop();
 
-    /**
-     * @brief 读取图像
-     * @param img 输出的图像
-     * @param timestamp 时间戳
-     */
-    void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) override;
-    bool try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) override;
     void clear_camera_frame_buffer() {}
 
     private:
-    struct CameraData
-    {
-      cv::Mat img;
-      std::chrono::steady_clock::time_point timestamp;
-    };
     // 相机操作
     bool enum_and_check_camera();  // 枚举并检查相机
     bool initialize_camera();
     bool open_camera();
     bool close_camera();
 
-    cv::Mat getFrame();
+    cv::Mat getFrame(CameraTiming & timing);
     void ProcessData(
       void * pImageBuf, void * pImageRaw8Buf, void * pImageRGBBuf, int nImageWidth, int nImageHeight, int nPixelFormat, int nPixelColorFilter, bool flip,
       bool mirror);
@@ -103,9 +89,6 @@ namespace io
     std::thread daemon_thread_;
     std::thread capture_thread_;
     size_t stop_collecting_num = 0;
-
-    // 数据队列
-    tools::ThreadSafeQueue<CameraData> queue_;
 
     // SDK状态
     bool sdk_initialized_;  //= false;

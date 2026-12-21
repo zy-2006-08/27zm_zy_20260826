@@ -141,7 +141,7 @@ laser_aim_lead: 0.05 # s  激光模式低速追板时瞄准点往前推多久, �
 # 旧: camera_name: "daheng"
 camera_name: "auto"
 # camera_sn 留空 = 用探测到的那台。只有一台相机时不必填;
-# 填错会让 hikrobot 的 ChoiceCamrea / daheng 的 enum_and_check_camera 匹配不上。
+# 指定后必须完整匹配，不会改开其它相机。
 # 旧: camera_sn: "FDN24040487"  (大恒 FDN24040487)
 camera_sn: ""
 # 曝光/增益。★两家相机的 gain 换算方式不同:

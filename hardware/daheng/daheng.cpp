@@ -2,6 +2,7 @@
 #include "daheng.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <vector>
 
@@ -54,7 +55,7 @@ namespace io
   }
 
   DahengCamera::DahengCamera(std::string camera_sn, double exposure_us, double gain, double gamma, bool flip, bool mirror)
-  : CameraBase(camera_sn), exposure_us_(exposure_us), gain_(gain), gamma_(gamma), queue_(1), flip_(flip), mirror_(mirror)
+  : CameraBase(camera_sn), exposure_us_(exposure_us), gain_(gain), gamma_(gamma), flip_(flip), mirror_(mirror)
   {
     // tools::logger()->info("[Daheng] 初始化大恒相机SDk...");
 
@@ -201,30 +202,6 @@ namespace io
     return true;
   }
 
-  void DahengCamera::read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
-  {
-    CameraData data;
-    queue_.pop(data);
-
-    img = data.img;
-    timestamp = data.timestamp;
-  }
-
-  bool DahengCamera::try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
-  {
-    CameraData data;
-    bool read_full = queue_.try_pop(data);
-
-    if (read_full)
-    {
-      img = data.img;
-      timestamp = data.timestamp;
-      last_read_t = data.timestamp;
-    }
-
-    return read_full;
-  }
-
   bool DahengCamera::initialize_camera()
   {
     if (capture_quit_)
@@ -328,6 +305,29 @@ namespace io
     status = GXSendCommand(hDevice, GX_COMMAND_ACQUISITION_START);
     DAHENG_CHECK(status, "AcquisitionStart");
 
+    queue_.clear();
+    CameraTiming timing{};
+    timing.session = ++session_;
+
+    // 每次打开只查一次，读不到诊断信息也能采图。
+    double exposure = 0;
+    if (GXGetFloat(hDevice, GX_FLOAT_EXPOSURE_TIME, &exposure) == GX_STATUS_SUCCESS && std::isfinite(exposure) && exposure > 0)
+    {
+      timing.exposure_us = exposure;
+      if (exposure != exposure_us_)
+      {
+        tools::logger()->warn("[Daheng] 曝光设定 {} us，读回 {} us", exposure_us_, exposure);
+      }
+    }
+    int64_t tick_hz = 0;
+    if (GXGetInt(hDevice, GX_INT_TIMESTAMP_TICK_FREQUENCY, &tick_hz) == GX_STATUS_SUCCESS && tick_hz > 0)
+    {
+      timing.tick_hz = tick_hz;
+    }
+    bool writable = false, readable = false;
+    timing.latch_available = GXIsWritable(hDevice, GX_COMMAND_TIMESTAMP_LATCH, &writable) == GX_STATUS_SUCCESS && writable &&
+                             GXIsReadable(hDevice, GX_INT_TIMESTAMP_LATCH_VALUE, &readable) == GX_STATUS_SUCCESS && readable;
+
     // 修复：正确设置状态标志
     capture_quit_ = false;  // false = 运行中
     capturing_ = true;
@@ -335,7 +335,7 @@ namespace io
     tools::logger()->info("Daheng camera initialized and started successfully.");
 
     // 启动采集线程
-    capture_thread_ = std::thread([&]() {
+    capture_thread_ = std::thread([this, timing]() mutable {
       tools::logger()->info("Capture thread started.");
       while (!capture_quit_)
       {
@@ -347,7 +347,7 @@ namespace io
           pause_cv_.wait(lock, [this]() { return !is_paused_.load(); });
         }
 
-        cv::Mat frame = getFrame();
+        cv::Mat frame = getFrame(timing);
 
         // if (is_paused_.load()) {
         // stop_collecting_num = 0; // 假装还在正常工作，防止触发重连
@@ -360,6 +360,7 @@ namespace io
           CameraData data;
           data.img = frame;
           data.timestamp = std::chrono::steady_clock::now();
+          data.timing = timing;
           queue_.push(data);
           // tools::logger()->info("[daheng] 相机采集到数据");
           capturing_ = true;
@@ -394,13 +395,15 @@ namespace io
     return initialize_camera();
   }
 
-  cv::Mat DahengCamera::getFrame()
+  cv::Mat DahengCamera::getFrame(CameraTiming & timing)
   {
     if (GXGetImage(hDevice, &frameData, 100) == GX_STATUS_SUCCESS)
     {  //在开始采集之后，通过此接口可以直接获取图像，注意此接口不能与回调采集方式混用。
-
+      timing.received_at = std::chrono::steady_clock::now();
       if (frameData.nStatus == 0)
       {
+        timing.frame_id = frameData.nFrameID;
+        timing.device_ticks = frameData.nTimestamp;
         ProcessData(frameData.pImgBuf, pRaw8Buffer, pRGBframeData, frameData.nWidth, frameData.nHeight, (int)PixelFormat, mirror_ ? 2 : 4, flip_, mirror_);
         cv::Mat src(cv::Size(frameData.nWidth, frameData.nHeight), CV_8UC3, pRGBframeData);
         return src.clone();  //这里不做深拷贝的话多相机imshow画面会出现横杠

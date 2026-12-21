@@ -1,6 +1,9 @@
 #include "hikrobot.hpp"
 
+#include <cmath>
+#include <cstring>
 #include <libusb-1.0/libusb.h>
+#include <string_view>
 
 #include "tools/logger.hpp"
 
@@ -9,7 +12,7 @@ using namespace std::chrono_literals;
 namespace io
 {
   HikRobot::HikRobot(std::string sn, double exposure_us, double gain, const std::string & vid_pid, bool flip, bool mirror)
-  : CameraBase(sn), exposure_us_(exposure_us), gain_(gain), queue_(1), daemon_quit_(false), vid_(-1), pid_(-1), flip_(flip), mirror_(mirror)
+  : CameraBase(sn), exposure_us_(exposure_us), gain_(gain), flip_(flip), mirror_(mirror), daemon_quit_(false), vid_(-1), pid_(-1)
   {
     set_vid_pid(vid_pid);
     if (libusb_init(NULL)) tools::logger()->warn("Unable to init libusb!");
@@ -25,8 +28,9 @@ namespace io
 
         if (capturing_) continue;
 
+        const bool was_grabbing = capture_thread_.joinable();
         capture_stop();
-        reset_usb();
+        if (was_grabbing) reset_usb();
         capture_start();
       }
 
@@ -43,51 +47,16 @@ namespace io
     tools::logger()->info("HikRobot destructed.");
   }
 
-  void HikRobot::read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
+  // 只查锁存命令和时间戳寄存器的权限，不执行锁存。
+  static bool has_latch(void * handle, const char * command, const char * timestamp)
   {
-    CameraData data;
-    queue_.pop(data);
-
-    img = data.img;
-    timestamp = data.timestamp;
-
-  }
-
-  bool HikRobot::try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
-  {
-    CameraData data;
-    bool read_full = queue_.try_pop(data);
-
-    if (read_full)
-    {
-      img = data.img;
-      timestamp = data.timestamp;
-      last_read_t = data.timestamp;
-    }
-    return read_full;
-  }
-
-  bool HikRobot::ChoiceCamrea(MV_CC_DEVICE_INFO ** pDeviceInfo, unsigned char * sn, size_t & cameraIndex)
-  {
-    for (size_t i = 0; i < nDeviceNum; i++)
-    {
-      std::cout << "pDeviceInfo " << i << ": " << pDeviceInfo[i]->SpecialInfo.stUsb3VInfo.chSerialNumber << std::endl;
-      bool wl = true;
-      for (int j = 0; sn[j] != '\0'; j++)
-      {
-        if (sn[j] != pDeviceInfo[i]->SpecialInfo.stUsb3VInfo.chSerialNumber[j])
-        {
-          wl = false;
-          break;
-        }
-      }
-      if (wl)
-      {
-        cameraIndex = i;
-        return true;
-      }
-    }
-    return false;
+    MV_XML_AccessMode latch_mode{}, time_mode{};
+    MV_XML_InterfaceType type{};
+    return MV_XML_GetNodeAccessMode(handle, command, &latch_mode) == MV_OK &&
+           (latch_mode == AM_WO || latch_mode == AM_RW) &&
+           MV_XML_GetNodeInterfaceType(handle, command, &type) == MV_OK && type == IFT_ICommand &&
+           MV_XML_GetNodeAccessMode(handle, timestamp, &time_mode) == MV_OK &&
+           (time_mode == AM_RO || time_mode == AM_RW);
   }
 
   void HikRobot::capture_start()
@@ -97,7 +66,7 @@ namespace io
 
     unsigned int ret;
 
-    MV_CC_DEVICE_INFO_LIST device_list;
+    MV_CC_DEVICE_INFO_LIST device_list{};
 
     ret = MV_CC_EnumDevices(MV_USB_DEVICE, &device_list);  //枚举设备数量
     if (ret != MV_OK)
@@ -110,31 +79,26 @@ namespace io
       tools::logger()->warn("设备数量为0");
       return;
     }
-    this->nDeviceNum = device_list.nDeviceNum;
-
-    size_t cameraIndex = 0;
-    bool exist = ChoiceCamrea(device_list.pDeviceInfo, (unsigned char *)camera_sn_.c_str(), cameraIndex);
-    std::cout << "camrea exist " << exist << std::endl;
-    if (false)
-    {  // 注意：你原代码这里是 if(false)，保留你的原逻辑
-      tools::logger()->warn("不存在hik相机 {}", camera_sn_);
-      return;
-    }
-
-    ret = MV_CC_EnumDevices(MV_USB_DEVICE, &device_list);
-    if (ret != MV_OK)
+    MV_CC_DEVICE_INFO * selected = nullptr;
+    for (unsigned int i = 0; i < device_list.nDeviceNum; ++i)
     {
-      tools::logger()->warn("MV_CC_EnumDevices failed: {:#x}", ret);
-      return;
+      auto * device = device_list.pDeviceInfo[i];
+      if (!device) continue;
+      const auto & serial = device->SpecialInfo.stUsb3VInfo.chSerialNumber;
+      const auto * sn = reinterpret_cast<const char *>(serial);
+      if (!camera_sn_.empty() && camera_sn_ == std::string_view(sn, strnlen(sn, sizeof(serial))))
+      {
+        selected = device;
+        break;
+      }
     }
-
-    if (device_list.nDeviceNum == 0)
+    if (!selected)
     {
-      tools::logger()->warn("Not found camera!");
+      tools::logger()->warn("未找到海康相机 SN={}", camera_sn_);
       return;
     }
 
-    ret = MV_CC_CreateHandle(&handle_, device_list.pDeviceInfo[cameraIndex]);
+    ret = MV_CC_CreateHandle(&handle_, selected);
     if (ret != MV_OK)
     {
       tools::logger()->warn("MV_CC_CreateHandle failed: {:#x}", ret);
@@ -165,12 +129,25 @@ namespace io
       return;
     }
 
-    capture_thread_ = std::thread{[this] {
+    CameraTiming startup{};
+    startup.session = ++session_;
+    queue_.clear();
+    MVCC_FLOATVALUE exposure{};
+    if (MV_CC_GetFloatValue(handle_, "ExposureTime", &exposure) == MV_OK &&
+        std::isfinite(exposure.fCurValue) && exposure.fCurValue > 0)
+    {
+      startup.exposure_us = exposure.fCurValue;
+      if (exposure.fCurValue != static_cast<float>(exposure_us_))
+        tools::logger()->warn("海康曝光不一致：设置 {} us，读回 {} us", exposure_us_, exposure.fCurValue);
+    }
+    startup.latch_available = has_latch(handle_, "DeviceTimestampLatch", "DeviceTimestamp") ||
+                              has_latch(handle_, "TimestampLatch", "TimestampLatchValue");
+
+    capturing_ = true;
+    capture_thread_ = std::thread{[this, startup] {
       tools::logger()->info("HikRobot's capture thread started.");
 
-      capturing_ = true;
 
-      MV_FRAME_OUT raw;
       MV_CC_PIXEL_CONVERT_PARAM cvt_param;
 
       while (!capture_quit_)
@@ -191,6 +168,7 @@ namespace io
         unsigned int nMsec = 100;
 
         // 1. 获取图像缓存
+        MV_FRAME_OUT raw{};
         ret = MV_CC_GetImageBuffer(handle_, &raw, nMsec);
 
         if (ret != MV_OK)
@@ -200,7 +178,14 @@ namespace io
         }
 
         // 3. 正常处理逻辑（非休眠状态下执行）
-        auto timestamp = std::chrono::steady_clock::now();
+        const auto timestamp = std::chrono::steady_clock::now();
+        const auto & frame_info = raw.stFrameInfo;
+        auto timing = startup;
+        timing.received_at = timestamp;
+        timing.frame_id = frame_info.nFrameNum;
+        timing.device_ticks = (uint64_t(frame_info.nDevTimeStampHigh) << 32) | frame_info.nDevTimeStampLow;
+        if (std::isfinite(frame_info.fExposureTime) && frame_info.fExposureTime > 0)
+          timing.frame_exposure_raw = frame_info.fExposureTime;
         cv::Mat img(cv::Size(raw.stFrameInfo.nWidth, raw.stFrameInfo.nHeight), CV_8U, raw.pBufAddr);
 
         cvt_param.nWidth = raw.stFrameInfo.nWidth;
@@ -212,7 +197,6 @@ namespace io
         cvt_param.nDstBufferSize = img.total() * img.elemSize();
         cvt_param.enDstPixelType = PixelType_Gvsp_BGR8_Packed;
 
-        const auto & frame_info = raw.stFrameInfo;
         auto pixel_type = frame_info.enPixelType;
         cv::Mat dst_image;
         const static std::unordered_map<MvGvspPixelType, cv::ColorConversionCodes> type_map = {
@@ -234,7 +218,7 @@ namespace io
           cv::flip(img, img, 1);  // 水平镜像
         }
 
-        queue_.push({img, timestamp});
+        queue_.push({img, timestamp, timing});
 
         // 4. 正常处理完毕后，释放缓存块
         ret = MV_CC_FreeImageBuffer(handle_, &raw);
@@ -254,6 +238,7 @@ namespace io
   {
     capture_quit_ = true;
     if (capture_thread_.joinable()) capture_thread_.join();
+    if (!handle_) return;
 
     unsigned int ret;
 
@@ -261,17 +246,16 @@ namespace io
     if (ret != MV_OK)
     {
       tools::logger()->warn("MV_CC_StopGrabbing failed: {:#x}", ret);
-      return;
     }
 
     ret = MV_CC_CloseDevice(handle_);
     if (ret != MV_OK)
     {
       tools::logger()->warn("MV_CC_CloseDevice failed: {:#x}", ret);
-      return;
     }
 
     ret = MV_CC_DestroyHandle(handle_);
+    handle_ = nullptr;
     if (ret != MV_OK)
     {
       tools::logger()->warn("MV_CC_DestroyHandle failed: {:#x}", ret);
@@ -339,6 +323,21 @@ namespace io
       return;
     }
 
+    // 同型号相机的 VID/PID 相同，重置前必须核对这个 USB 句柄的序列号。
+    libusb_device_descriptor desc{};
+    unsigned char serial[256]{};
+    if (libusb_get_device_descriptor(libusb_get_device(handle), &desc) != 0 || !desc.iSerialNumber)
+    {
+      libusb_close(handle);
+      return;
+    }
+    const int length = libusb_get_string_descriptor_ascii(handle, desc.iSerialNumber, serial, sizeof(serial));
+    if (length <= 0 || camera_sn_.find('?') != std::string::npos ||
+        camera_sn_ != std::string_view(reinterpret_cast<const char *>(serial), length))
+    {
+      libusb_close(handle);
+      return;
+    }
     if (libusb_reset_device(handle))
       tools::logger()->warn("Unable to reset usb!");
     else

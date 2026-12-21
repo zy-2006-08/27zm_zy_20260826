@@ -87,7 +87,7 @@ auto_fire: true # 是否由自瞄控制射击
 camera_name: "auto"
 
 # camera_sn 留空表示"用探测到的那台"。只有一台相机时不必填;
-# 填错反而会让 hikrobot.cpp 的 ChoiceCamrea / daheng 的 enum_and_check_camera 匹配不上。
+# 指定后必须完整匹配，不会改开其它相机。
 camera_sn: ""
 
 # 曝光/增益。注意两家的 gain 口径不同, 都是 0~1 归一化值, 但换算方式不一样:

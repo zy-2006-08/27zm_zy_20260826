@@ -1,0 +1,21 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+
+namespace io
+{
+  // 跟图像一起出队。设备时钟尚未对齐，不能直接拿它查云台姿态。
+  struct CameraTiming
+  {
+    uint64_t session = 0;  // 每次重新打开相机都换一组，不能跨组计算时间差
+    uint64_t frame_id = 0;
+    uint64_t device_ticks = 0;  // SDK 原值，不能假定单位或对应的曝光时刻
+    std::chrono::steady_clock::time_point received_at{};  // SDK 返回后、图像转换前
+    std::optional<double> exposure_us;         // 打开时读回的曝光参数，不是逐帧测量值
+    std::optional<double> frame_exposure_raw;  // 海康帧信息原值，可能未启用
+    std::optional<uint64_t> tick_hz;
+    bool latch_available = false;  // 仅检查节点权限，未执行锁存
+  };
+}

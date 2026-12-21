@@ -119,7 +119,7 @@ target_link_libraries(rb_auto_aim_debug ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_ai
 #   calibrate_camera             相机内参标定
 #   calibrate_handeye            手眼标定
 #   calibrate_robotworld_handeye 手眼标定（同时求标定板位置）
-#   test_simple                  重投影简单验证
+#   test_simple                  相机画面和时间戳检查
 #   camera_tuning                相机调参助手（实时看清晰度/亮度，调曝光增益）
 #   detect_test                  相机识别测试（接相机跑识别，识别到就画框）
 # 需要连相机/云台的程序才链接 io，纯离线处理图片的只链接 tools。

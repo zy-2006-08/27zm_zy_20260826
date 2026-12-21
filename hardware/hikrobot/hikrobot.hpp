@@ -9,7 +9,6 @@
 
 #include "MvCameraControl.h"
 #include "hardware/camera.hpp"
-#include "tools/thread_safe_queue.hpp"
 
 namespace io
 {
@@ -18,18 +17,9 @@ namespace io
     public:
     HikRobot(std::string sn, double exposure_us, double gain, const std::string & vid_pid, bool flip, bool mirror);
     ~HikRobot() override;
-    void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) override;
-    bool try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) override;
-    void clear_camera_frame_buffer() { MV_CC_ClearImageBuffer(handle_); }
+    void clear_camera_frame_buffer() override { MV_CC_ClearImageBuffer(handle_); }
 
     private:
-    struct CameraData
-    {
-      cv::Mat img;
-      std::chrono::steady_clock::time_point timestamp;
-    };
-
-    size_t nDeviceNum = 0;  //当前设备数量
     double exposure_us_;
     double gain_;
     bool flip_ = false;    // 垂直翻转
@@ -38,15 +28,13 @@ namespace io
     std::thread daemon_thread_;
     std::atomic<bool> daemon_quit_;
 
-    void * handle_;
+    void * handle_ = nullptr;
     std::thread capture_thread_;
 
     std::atomic<bool> capture_quit_;
-    tools::ThreadSafeQueue<CameraData> queue_;
 
     int vid_, pid_;
 
-    bool ChoiceCamrea(MV_CC_DEVICE_INFO ** pDeviceInfo, unsigned char * sn, size_t & cameraIndex);
     void capture_start();
     void capture_stop();
 

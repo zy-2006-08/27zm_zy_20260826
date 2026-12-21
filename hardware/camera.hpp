@@ -7,6 +7,9 @@
 #include <opencv2/opencv.hpp>
 #include <string>
 
+#include "CameraTiming.hpp"
+#include "tools/thread_safe_queue.hpp"
+
 namespace io
 {
   class CameraBase
@@ -20,13 +23,39 @@ namespace io
 
     virtual ~CameraBase() = default;
     CameraBase(const std::string & sn) : camera_sn_(sn) {};
-    virtual void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) = 0;
-    virtual bool try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) = 0;
+    void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp, CameraTiming * timing = nullptr)
+    {
+      CameraData data;
+      queue_.pop(data);
+      img = data.img;
+      timestamp = data.timestamp;
+      if (timing) *timing = data.timing;
+    }
+
+    bool try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp, CameraTiming * timing = nullptr)
+    {
+      CameraData data;
+      if (!queue_.try_pop(data)) return false;
+      img = data.img;
+      timestamp = last_read_t = data.timestamp;
+      if (timing) *timing = data.timing;
+      return true;
+    }
 
     virtual void pause() {}   //停止
     virtual void resume() {}  //开启
 
     virtual void clear_camera_frame_buffer() = 0;
+
+    protected:
+    struct CameraData
+    {
+      cv::Mat img;
+      std::chrono::steady_clock::time_point timestamp;  // 保留原控制、标定使用的打点位置
+      CameraTiming timing;
+    };
+    tools::ThreadSafeQueue<CameraData> queue_{1};
+    uint64_t session_ = 0;
   };
 
   class Camera
@@ -47,15 +76,15 @@ namespace io
     // 返回 "hikrobot" / "daheng" / "" (都没找到)。
     // 两家都插着时优先返回 hikrobot —— 仅出于给一个确定结果, 无偏好含义;
     // 这种情况下应当在 yaml 里显式写明品牌。
-    static std::string detect_brand();
+    static std::string detect_brand(const std::string & brand = "auto", const std::string & sn = "");
 
     // 探测到的相机 SN。detect_brand() 成功后才有效。
-    // 用途: yaml 里 camera_sn 写错或为空时可以回落到实际枚举到的 SN。
+    // 仅在 yaml 未指定序列号时使用，不能覆盖显式配置。
     static std::string detected_sn();
 
     static void initSDK();
-    void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp);
-    bool try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp);
+    void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp, CameraTiming * timing = nullptr);
+    bool try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp, CameraTiming * timing = nullptr);
 
     // 新增对外调用的接口
     void pause()

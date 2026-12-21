@@ -1,0 +1,1895 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#ece7d9">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>标定预览台 · 候选标定</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --paper: #ece7d9;
+    --paper-light: #f8f5ec;
+    --paper-bright: #fffdf7;
+    --ink: #17211e;
+    --ink-2: #2d3a34;
+    --muted: #5c6962;
+    --line: rgba(23, 33, 30, .15);
+    --line-strong: rgba(23, 33, 30, .32);
+    --stage: #0b110f;
+    --vermilion: #b93c20;
+    --vermilion-deep: #8f2c15;
+    --vermilion-soft: #f5dfd4;
+    --amber: #98600c;
+    --amber-bright: #f0b34e;
+    --amber-soft: #f4e5c7;
+    --live: #17694d;
+    --live-soft: #dcebe1;
+    --danger: #a8321b;
+    --danger-soft: #f5ddd4;
+    --focus: #176a94;
+    --focus-light: #a7dcff;
+    --font-sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+    --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif;
+    --font-mono: "SF Mono", "Menlo", "Monaco", "Cascadia Mono", "Consolas", monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  html.modal-open { overflow: hidden; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100svh;
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.55;
+    background-color: var(--paper);
+    background-image:
+      radial-gradient(1100px 620px at 6% -12%, rgba(255, 247, 224, .96), transparent 62%),
+      radial-gradient(900px 520px at 100% 0%, rgba(185, 60, 32, .10), transparent 56%),
+      linear-gradient(rgba(23, 33, 30, .047) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(23, 33, 30, .047) 1px, transparent 1px);
+    background-size: auto, auto, 32px 32px, 32px 32px;
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto 0;
+    height: 4px;
+    z-index: 60;
+    background: linear-gradient(90deg, var(--vermilion) 0 32%, var(--ink) 32% 100%);
+  }
+  button { font: inherit; }
+  code { font-family: var(--font-mono); }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  .sr-only {
+    position: absolute !important;
+    width: 1px; height: 1px;
+    margin: -1px; padding: 0; border: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .skip-link {
+    position: fixed;
+    top: 10px; left: 12px;
+    z-index: 100;
+    padding: 8px 13px;
+    border-radius: 8px;
+    background: var(--ink);
+    color: var(--paper-bright);
+    font-size: 13px;
+    font-weight: 700;
+    text-decoration: none;
+    transform: translateY(-200%);
+    transition: transform .16s ease;
+  }
+  .skip-link:focus { transform: translateY(0); outline-color: var(--focus-light); }
+  .noscript {
+    margin: 0 0 14px;
+    padding: 11px 14px;
+    border-radius: 11px;
+    border: 1px solid rgba(168, 50, 27, .35);
+    background: var(--danger-soft);
+    color: #7a2110;
+    font-weight: 600;
+  }
+
+  .page {
+    width: min(100%, 1760px);
+    margin: 0 auto;
+    padding: 22px clamp(14px, 2vw, 34px) 24px;
+  }
+
+  /* ── 顶栏 ───────────────────────────────── */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 20px;
+    margin-bottom: 16px;
+    animation: rise .5s cubic-bezier(.2, .7, .2, 1) both;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .brand__mark {
+    flex: none;
+    width: 44px; height: 44px;
+    display: grid; place-items: center;
+    border-radius: 12px;
+    background: var(--ink);
+    color: #f5efe1;
+    box-shadow: 4px 4px 0 rgba(185, 60, 32, .9);
+  }
+  .brand__mark svg { width: 27px; height: 27px; display: block; }
+  .brand__text { min-width: 0; }
+  .eyebrow {
+    margin: 0 0 1px;
+    color: var(--vermilion-deep);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .2em;
+    line-height: 1.4;
+  }
+  .brand__row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 12px; }
+  h1 {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-size: clamp(26px, 2.35vw, 34px);
+    font-weight: 800;
+    line-height: 1.08;
+    letter-spacing: .02em;
+  }
+  .mode-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: rgba(255, 253, 247, .62);
+    color: var(--ink-2);
+    font-size: 11.5px;
+    font-weight: 650;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  .mode-chip svg { width: 12px; height: 12px; flex: none; color: var(--vermilion); }
+  .topbar__right { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-left: auto; }
+  .updated { color: var(--muted); font-family: var(--font-mono); font-size: 11.5px; letter-spacing: -.02em; white-space: nowrap; }
+
+  .state-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 13px 6px 11px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(23, 33, 30, .06);
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.45;
+    white-space: nowrap;
+    transition: background-color .2s ease, color .2s ease, border-color .2s ease;
+  }
+  .state-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: currentColor; }
+  .state-pill[data-tone="live"] { background: var(--live-soft); color: #0f563d; border-color: rgba(23, 105, 77, .3); }
+  .state-pill[data-tone="warn"] { background: var(--amber-soft); color: #6f4607; border-color: rgba(152, 96, 12, .32); }
+  .state-pill[data-tone="danger"] { background: var(--danger-soft); color: #84230f; border-color: rgba(168, 50, 27, .32); }
+  .state-pill[data-tone="demo"] { background: #f2dfba; color: #633d05; border-color: rgba(152, 96, 12, .4); }
+  .state-pill[data-tone="live"] .state-dot { animation: pulse 2.2s ease-out infinite; }
+
+  /* ── 主工作区 ────────────────────────────── */
+  .workbench {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 29vw, 400px);
+    gap: clamp(16px, 1.8vw, 26px);
+    align-items: start;
+  }
+  .viewer {
+    min-width: 0;
+    animation: rise .58s .05s cubic-bezier(.2, .7, .2, 1) both;
+  }
+  .viewer__inner {
+    width: min(100%, max(320px, calc((100vh - 218px) * 4 / 3 + 16px)));
+    width: min(100%, max(320px, calc((100svh - 218px) * 4 / 3 + 16px)));
+    margin-inline: auto;
+  }
+
+  .demo-strip {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 9px;
+    padding: 8px 12px;
+    border: 1px solid rgba(152, 96, 12, .42);
+    border-radius: 11px;
+    background: linear-gradient(180deg, #f6e7c8, #f1debb);
+    color: #563506;
+    font-size: 12.5px;
+    font-weight: 650;
+    line-height: 1.5;
+  }
+  .demo-strip svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+
+  .stage-frame {
+    position: relative;
+    padding: 8px 8px 0;
+    border-radius: 15px;
+    background: linear-gradient(155deg, #17211e, #0b110f);
+    box-shadow:
+      10px 12px 0 rgba(23, 33, 30, .10),
+      0 28px 60px -30px rgba(14, 23, 19, .65),
+      inset 0 1px 0 rgba(255, 255, 255, .07);
+  }
+  .stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    border-radius: 8px 8px 3px 3px;
+    background:
+      radial-gradient(ellipse at 50% 44%, #1a2420 0%, #0d1412 58%, #070b0a 100%);
+    color: #f3eee2;
+    isolation: isolate;
+  }
+  .stage::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background-image:
+      linear-gradient(rgba(240, 179, 78, .055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(240, 179, 78, .055) 1px, transparent 1px);
+    background-size: 36px 36px;
+    background-position: center;
+  }
+  .frame-img {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    opacity: 0;
+    background: #070b0a;
+    user-select: none;
+    -webkit-user-drag: none;
+    transition: opacity .22s ease, filter .3s ease;
+  }
+  .stage.has-frame .frame-img { opacity: 1; }
+  .stage.is-dimmed .frame-img { opacity: .27; filter: saturate(.35) contrast(.92); }
+  .stage.is-frame-error:not(.is-dimmed) .frame-img { opacity: .42; filter: saturate(.5); }
+
+  .stage-brackets { position: absolute; inset: 13px; z-index: 2; pointer-events: none; opacity: .86; transition: opacity .25s ease; }
+  .stage-brackets i { position: absolute; width: 17px; height: 17px; border: 0 solid var(--amber-bright); }
+  .stage-brackets i:nth-child(1) { top: 0; left: 0; border-top-width: 2px; border-left-width: 2px; }
+  .stage-brackets i:nth-child(2) { top: 0; right: 0; border-top-width: 2px; border-right-width: 2px; }
+  .stage-brackets i:nth-child(3) { bottom: 0; left: 0; border-bottom-width: 2px; border-left-width: 2px; }
+  .stage-brackets i:nth-child(4) { bottom: 0; right: 0; border-bottom-width: 2px; border-right-width: 2px; }
+  .stage:not(.has-frame) .stage-brackets,
+  .stage.is-dimmed .stage-brackets { opacity: 0; }
+
+  .stage-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding: 7px 4px 7px;
+    color: #d9ded8;
+  }
+  .stage-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    color: #f6f1e6;
+    font-size: 11.5px;
+    font-weight: 650;
+    line-height: 1.45;
+    letter-spacing: .02em;
+    font-variant-numeric: tabular-nums;
+  }
+  .stage-badge .stage-badge__dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor; }
+  .stage-badge[data-tone="live"] { color: #9ae0c0; }
+  .stage-badge[data-tone="live"] .stage-badge__dot { animation: pulse 2.2s ease-out infinite; }
+  .stage-badge[data-tone="warn"] { color: #ffd38a; }
+  .stage-badge[data-tone="danger"] { color: #ffb4a4; }
+  .stage-badge[data-tone="demo"] { color: #ffd38a; }
+  .stage-badge[data-tone="neutral"] { color: #c4ccc6; }
+  .frame-chip { color: #b9c3bc; font-family: var(--font-mono); font-weight: 500; font-size: 11px; letter-spacing: -.01em; gap: 5px; }
+
+  .stage__placeholder {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 24px;
+    text-align: center;
+    color: #cfd7d0;
+  }
+  .placeholder-target { width: 62px; height: 62px; margin-bottom: 8px; color: var(--amber-bright); opacity: .88; }
+  .placeholder-target .spin { transform-origin: 32px 32px; animation: spin 22s linear infinite; }
+  .stage__placeholder strong { font-family: var(--font-serif); font-size: clamp(17px, 1.8vw, 23px); font-weight: 700; color: #f6f1e5; letter-spacing: .02em; line-height: 1.3; }
+  .stage__placeholder span { max-width: 34ch; font-size: 12.5px; line-height: 1.6; color: #aebbb3; }
+
+  .stage__veil {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 24px 26px;
+    text-align: center;
+    background: radial-gradient(ellipse at center, rgba(8, 13, 11, .62) 0%, rgba(8, 13, 11, .34) 100%);
+  }
+  .veil-mark {
+    display: grid;
+    place-items: center;
+    width: 42px; height: 42px;
+    margin-bottom: 6px;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+    color: #f0b34e;
+  }
+  .veil-mark svg { width: 21px; height: 21px; display: block; }
+  .stage__veil[data-tone="danger"] .veil-mark { color: #ff9c86; }
+  .stage__veil[data-tone="neutral"] .veil-mark { color: #d5dbd5; }
+  .stage__veil strong { font-family: var(--font-serif); font-size: clamp(20px, 2.2vw, 28px); font-weight: 800; line-height: 1.25; color: #fff9ee; letter-spacing: .02em; text-shadow: 0 2px 18px rgba(0, 0, 0, .5); }
+  .stage__veil p { max-width: 34ch; margin: 0; color: #d6ddd6; font-size: 12.5px; line-height: 1.65; text-shadow: 0 1px 10px rgba(0, 0, 0, .5); }
+
+  /* ── 画面下方元信息 ──────────────────────── */
+  .meta-block { margin-top: 11px; }
+  .meta-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 7px;
+    margin: 0; padding: 0;
+    list-style: none;
+  }
+  .meta-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    padding: 4px 8px;
+    border: 1px solid rgba(23, 33, 30, .08);
+    border-radius: 7px;
+    background: rgba(23, 33, 30, .055);
+    font-size: 11.5px;
+    line-height: 1.4;
+    transition: opacity .2s ease;
+  }
+  .meta-item dt { color: var(--muted); white-space: nowrap; }
+  .meta-item dd { margin: 0; color: var(--ink); font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .meta-strip.is-frozen .meta-item { opacity: .6; }
+  .meta-note { margin: 7px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.55; }
+
+  /* ── 右侧工作栏 ──────────────────────────── */
+  .rail {
+    position: sticky;
+    top: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    max-height: calc(100vh - 110px);
+    max-height: calc(100svh - 110px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 2px 4px 2px 2px;
+    border-radius: 17px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(23, 33, 30, .3) transparent;
+    animation: rise .58s .12s cubic-bezier(.2, .7, .2, 1) both;
+  }
+  .rail::-webkit-scrollbar { width: 7px; }
+  .rail::-webkit-scrollbar-thumb { background: rgba(23, 33, 30, .24); border-radius: 999px; }
+  .rail:focus-visible { outline-offset: 3px; }
+
+  .card {
+    position: relative;
+    flex: none;
+    padding: 14px 15px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(255, 253, 247, .96), rgba(248, 244, 234, .96));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75), 0 12px 28px -24px rgba(23, 33, 30, .55);
+    transition: opacity .2s ease;
+  }
+  .card__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 9px;
+  }
+  .card__head h2 {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: .12em;
+    line-height: 1.4;
+  }
+  .card__head h2::before { content: ""; width: 3px; height: 12px; border-radius: 2px; background: var(--vermilion); flex: none; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(23, 33, 30, .045);
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 650;
+    line-height: 1.5;
+    letter-spacing: .02em;
+    white-space: nowrap;
+  }
+  .badge[data-tone="live"] { background: var(--live-soft); border-color: rgba(23, 105, 77, .24); color: #0f563d; }
+  .badge[data-tone="warn"] { background: var(--amber-soft); border-color: rgba(152, 96, 12, .26); color: #6f4607; }
+  .badge[data-tone="demo"] { background: #f2dfba; border-color: rgba(152, 96, 12, .32); color: #633d05; }
+
+  /* 操作引导 + 手动按钮 */
+  .card--pilot {
+    overflow: hidden;
+    padding: 15px 15px 12px;
+    border-color: #0f1714;
+    background: linear-gradient(150deg, #1a2622 0%, #111916 58%, #0d1412 100%);
+    color: #f3eee2;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 20px 36px -26px rgba(8, 14, 11, .85);
+  }
+  .card--pilot::before {
+    content: "";
+    position: absolute;
+    top: -70px; right: -52px;
+    width: 188px; height: 188px;
+    border: 1px dashed rgba(240, 179, 78, .24);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .card--pilot::after {
+    content: "";
+    position: absolute;
+    top: -28px; right: -12px;
+    width: 108px; height: 108px;
+    border: 1px solid rgba(240, 179, 78, .16);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .pilot__body { position: relative; z-index: 1; }
+  .pilot__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+  .pilot__kicker { color: var(--amber-bright); font-size: 11px; font-weight: 700; letter-spacing: .18em; line-height: 1.5; }
+  .pilot__flag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .06);
+    color: #dbe3db;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    white-space: nowrap;
+  }
+  .card--pilot h2 {
+    margin: 0 0 4px;
+    color: #fffaf0;
+    font-family: var(--font-serif);
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.28;
+    letter-spacing: .01em;
+    text-wrap: balance;
+  }
+  .guide-text { margin: 0; color: #ccd6cf; font-size: 13px; line-height: 1.62; text-wrap: pretty; }
+  .server-msg {
+    margin-top: 8px;
+    padding: 7px 9px 8px;
+    border: 1px solid rgba(255, 255, 255, .09);
+    border-radius: 9px;
+    background: rgba(255, 255, 255, .055);
+  }
+  .server-msg__label { display: block; margin-bottom: 1px; color: #a8b8b0; font-size: 10.5px; font-weight: 600; letter-spacing: .1em; line-height: 1.5; }
+  .server-msg p { margin: 0; color: #f3eee2; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+  .server-msg p.is-muted { color: #a8b8b0; }
+
+  .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 11px; }
+  .action {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    min-width: 0;
+    min-height: 68px;
+    padding: 8px 10px 8px;
+    border: 1.5px solid transparent;
+    border-radius: 11px;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+    transition: transform .16s ease, box-shadow .16s ease, background-color .16s ease, border-color .16s ease, color .16s ease, opacity .16s ease, filter .16s ease;
+  }
+  .action__top { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 17px; margin-bottom: 3px; }
+  .action__icon { display: inline-flex; width: 17px; height: 17px; }
+  .action__icon svg { width: 100%; height: 100%; display: block; }
+  .action strong { font-size: 14.5px; font-weight: 700; line-height: 1.3; letter-spacing: .01em; white-space: nowrap; }
+  .action small { margin-top: 1px; font-size: 11px; line-height: 1.35; opacity: .76; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .action kbd {
+    flex: none;
+    min-width: 22px;
+    padding: 2px 6px;
+    border: 1px solid rgba(23, 33, 30, .28);
+    border-radius: 5px;
+    background: rgba(255, 255, 255, .58);
+    box-shadow: 0 1.5px 0 rgba(23, 33, 30, .2);
+    color: inherit;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.35;
+    text-align: center;
+  }
+  .action__flag {
+    flex: none;
+    padding: 2px 6px;
+    border: 1px solid currentColor;
+    border-radius: 5px;
+    font-size: 10px;
+    font-weight: 650;
+    line-height: 1.35;
+    opacity: .82;
+  }
+  .action--save { background: #f5f0e3; border-color: #f5f0e3; color: var(--ink); }
+  .action--save:hover:not(:disabled) { background: #fffaf0; border-color: #fffaf0; transform: translateY(-1px); box-shadow: 0 10px 20px -12px rgba(0, 0, 0, .7); }
+  .action--holdout { background: rgba(255, 255, 255, .04); border-color: rgba(245, 240, 227, .38); color: #f5f0e3; }
+  .action--holdout:hover:not(:disabled) { background: rgba(255, 255, 255, .1); border-color: var(--amber-bright); transform: translateY(-1px); box-shadow: 0 10px 20px -14px rgba(0, 0, 0, .7); }
+  .action--holdout kbd, .action--holdout .action__flag { border-color: rgba(255, 255, 255, .26); background: rgba(255, 255, 255, .08); box-shadow: none; }
+  .action--holdout .action__flag { color: #ffd38a; border-color: rgba(240, 179, 78, .4); }
+  .action--solve { background: #bd3f22; border-color: #d75c3e; color: #fff8ed; }
+  .action--solve:hover:not(:disabled) { background: #d04a2a; border-color: #e77a5f; transform: translateY(-1px); box-shadow: 0 10px 22px -12px rgba(208, 74, 42, .8); }
+  .action--solve kbd { border-color: rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .13); box-shadow: none; }
+  .action--quit { background: transparent; border-color: rgba(245, 240, 227, .2); color: #d4dcd5; }
+  .action--quit:hover:not(:disabled) { background: rgba(189, 63, 34, .2); border-color: rgba(240, 179, 78, .62); color: #ffece0; transform: translateY(-1px); }
+  .action--quit kbd { border-color: rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .06); box-shadow: none; }
+  .action:active:not(:disabled) { transform: translateY(0); }
+  .action:disabled { cursor: not-allowed; opacity: .38; filter: saturate(.35); box-shadow: none; transform: none; }
+  .card--pilot :focus-visible { outline-color: var(--focus-light); }
+
+  .feedback {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    min-height: 32px;
+    margin: 9px 0 0;
+    padding-top: 8px;
+    border-top: 1px dashed rgba(255, 255, 255, .13);
+    color: #aebbb3;
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .feedback:focus { outline: none; }
+  .feedback:focus-visible { outline: 2px solid var(--focus-light); outline-offset: 3px; border-radius: 6px; }
+  .feedback__tag {
+    flex: none;
+    margin-top: 1px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, .1);
+    color: #dde5de;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    line-height: 1.5;
+  }
+  .feedback[data-tone="ok"] { color: #a9e3c9; }
+  .feedback[data-tone="ok"] .feedback__tag { background: rgba(93, 191, 148, .2); color: #b6ebd2; }
+  .feedback[data-tone="warn"] { color: #ffd591; }
+  .feedback[data-tone="warn"] .feedback__tag { background: rgba(240, 179, 78, .2); color: #ffd591; }
+  .feedback[data-tone="error"] { color: #ffb7a6; }
+  .feedback[data-tone="error"] .feedback__tag { background: rgba(255, 140, 116, .2); color: #ffc1b2; }
+
+  /* 样本板 */
+  .board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .board-cell {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 80px;
+    padding: 9px 11px 9px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .board-cell--fit { background: linear-gradient(155deg, #e2ebe2 0%, #f1f1e5 100%); border-color: rgba(23, 105, 77, .24); }
+  .board-cell--holdout { background: linear-gradient(155deg, #f6e6ca 0%, #f8f0e1 100%); border-color: rgba(152, 96, 12, .3); }
+  .board-cell__label { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--ink-2); font-size: 11.5px; font-weight: 700; line-height: 1.4; }
+  .board-cell__label code { padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, .58); color: var(--muted); font-size: 10px; font-weight: 500; }
+  .board-cell strong { margin: 3px 0 0; color: var(--ink); font-family: var(--font-serif); font-size: 34px; font-weight: 800; line-height: 1.05; letter-spacing: -.02em; font-variant-numeric: lining-nums tabular-nums; }
+  .board-cell__caption { margin-top: 2px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+  .verify-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    margin: 9px 0 0;
+    padding: 7px 9px;
+    border-radius: 9px;
+    background: rgba(23, 33, 30, .048);
+    color: var(--ink-2);
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .verify-note svg { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--vermilion); }
+  .verify-note code { font-size: 11px; font-weight: 600; }
+  .verify-note strong { color: var(--ink); font-weight: 700; }
+  .card.is-frozen .board-cell,
+  .card.is-frozen .result-body,
+  .card.is-frozen .result-empty { opacity: .6; }
+
+  /* 候选结果 */
+  .result-empty { padding: 1px 0 2px; }
+  .result-empty strong { display: block; margin-bottom: 2px; font-family: var(--font-serif); font-size: 18px; font-weight: 700; line-height: 1.35; }
+  .result-empty p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.58; }
+  .result-statusline { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin-bottom: 7px; }
+  .result-state { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--ink); color: #fbf6ea; font-size: 11px; font-weight: 700; letter-spacing: .03em; line-height: 1.55; white-space: nowrap; }
+  .result-state[data-tone="danger"] { background: var(--danger); color: #fff8f2; }
+  .result-state[data-tone="candidate"] { background: #f4e5c7; color: #5f3c06; border: 1px solid rgba(152, 96, 12, .3); }
+  .result-sub { color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+  .result-sub code { color: var(--ink-2); font-size: 11px; font-weight: 600; }
+  .result-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .res-metric {
+    min-width: 0;
+    padding: 7px 8px 7px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: rgba(23, 33, 30, .038);
+  }
+  .res-metric--holdout { background: linear-gradient(160deg, #f7e7cb, #f8f0e1); border-color: rgba(152, 96, 12, .3); }
+  .res-metric__label { display: block; color: var(--muted); font-size: 10.5px; font-weight: 650; line-height: 1.4; letter-spacing: .01em; white-space: nowrap; }
+  .res-metric__value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 1px 3px; margin-top: 1px; }
+  .res-metric__value strong { color: var(--ink); font-family: var(--font-mono); font-size: 19px; font-weight: 700; line-height: 1.3; letter-spacing: -.035em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .res-metric__value small { color: var(--muted); font-size: 10.5px; font-weight: 600; }
+  .result-advice {
+    margin-top: 7px;
+    padding: 6px 9px 7px;
+    border-left: 3px solid var(--amber);
+    border-radius: 0 8px 8px 0;
+    background: rgba(23, 33, 30, .045);
+  }
+  .result-advice.is-failed { border-left-color: var(--danger); background: var(--danger-soft); }
+  .result-advice__label { display: block; margin-bottom: 1px; color: var(--muted); font-size: 10.5px; font-weight: 650; letter-spacing: .06em; line-height: 1.5; }
+  .result-advice p { margin: 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+  .card-foot { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+  .card-foot svg { flex: none; width: 13px; height: 13px; margin-top: 2px; color: var(--vermilion); }
+
+  /* 画面读数 */
+  .readings-badge--live { color: #0f563d; }
+  .readings.is-frozen .readings-body { opacity: .58; }
+  .pose-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 1px 0 6px; }
+  .pose-head__label { color: var(--muted); font-size: 11.5px; font-weight: 650; letter-spacing: .04em; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(23, 33, 30, .045);
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 650;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .85; }
+  .chip[data-tone="live"] { background: var(--live-soft); border-color: rgba(23, 105, 77, .24); color: #0f563d; }
+  .chip[data-tone="warn"] { background: var(--amber-soft); border-color: rgba(152, 96, 12, .26); color: #6f4607; }
+  .pose-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .pose-cell {
+    min-width: 0;
+    padding: 6px 8px 7px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, .46);
+  }
+  .metric-label { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; color: var(--muted); font-size: 11px; font-weight: 650; line-height: 1.4; white-space: nowrap; }
+  .metric-label code { color: var(--muted); font-size: 9.5px; font-weight: 500; letter-spacing: .01em; opacity: .85; }
+  .metric-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 1px 2px; margin-top: 1px; }
+  .metric-value strong { color: var(--ink); font-family: var(--font-mono); font-size: 16px; font-weight: 700; line-height: 1.35; letter-spacing: -.035em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .metric-value small { color: var(--muted); font-size: 10px; font-weight: 600; }
+  .quality-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 9px;
+    padding-top: 1px;
+    border-top: 1px solid var(--line);
+  }
+  .quality-cell { min-width: 0; padding: 7px 7px 4px; }
+  .quality-cell:nth-child(3n + 1) { padding-left: 1px; }
+  .quality-cell:nth-child(3n) { padding-right: 1px; }
+  .quality-cell:nth-child(n + 4) { border-top: 1px dashed var(--line); }
+  .quality-cell .metric-label { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .quality-cell .metric-value strong { font-size: 15.5px; }
+
+  /* ── 确认框 ──────────────────────────────── */
+  .confirm {
+    width: min(92vw, 480px);
+    max-height: calc(100vh - 32px);
+    margin: auto;
+    padding: 0;
+    overflow: auto;
+    border: 1.5px solid var(--ink);
+    border-radius: 18px;
+    background: var(--paper-light);
+    color: var(--ink);
+    box-shadow: 0 34px 90px -26px rgba(6, 11, 9, .7);
+  }
+  .confirm::backdrop {
+    background: rgba(8, 13, 11, .62);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+  }
+  .confirm[open] { animation: dialog-in .18s ease-out both; }
+  .confirm__inner { padding: 24px 24px 20px; }
+  .confirm__kicker { margin: 0 0 5px; color: var(--vermilion-deep); font-size: 11px; font-weight: 700; letter-spacing: .18em; line-height: 1.5; }
+  .confirm h2 { margin: 0 0 8px; font-family: var(--font-serif); font-size: 27px; font-weight: 800; line-height: 1.22; letter-spacing: .01em; }
+  .confirm__desc { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.68; }
+  .confirm__note {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 13px 0 0;
+    padding: 10px 11px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: rgba(23, 33, 30, .055);
+    color: var(--ink-2);
+    font-size: 12.5px;
+    line-height: 1.58;
+  }
+  .confirm__note svg { flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--vermilion); }
+  .confirm__actions { display: flex; gap: 8px; margin-top: 18px; }
+  .btn {
+    flex: 1 1 0;
+    padding: 9px 16px;
+    border: 1.5px solid transparent;
+    border-radius: 9px;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.45;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+    transition: transform .15s ease, background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+  }
+  .btn:hover { transform: translateY(-1px); }
+  .btn:active { transform: translateY(0); }
+  .btn--ghost { background: transparent; border-color: var(--line-strong); color: var(--ink); }
+  .btn--ghost:hover { background: rgba(23, 33, 30, .06); }
+  .btn--primary { background: #bd3f22; border-color: var(--vermilion-deep); color: #fff9ef; }
+  .btn--primary:hover { background: var(--vermilion-deep); box-shadow: 0 8px 18px -10px rgba(143, 44, 21, .7); }
+  .btn--danger { background: var(--ink); border-color: var(--ink); color: #fff8ee; }
+  .btn--danger:hover { background: #5a1d11; border-color: #5a1d11; box-shadow: 0 8px 18px -10px rgba(90, 29, 17, .7); }
+
+  /* ── 动效 ────────────────────────────────── */
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 currentColor; opacity: 1; }
+    70% { box-shadow: 0 0 0 6px transparent; opacity: .85; }
+    100% { box-shadow: 0 0 0 0 transparent; opacity: 1; }
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
+
+  /* ── 响应式 ──────────────────────────────── */
+  @media (min-width: 560px) {
+    .btn { flex: 0 0 auto; min-width: 108px; }
+    .confirm__actions { justify-content: flex-end; }
+  }
+  @media (max-width: 1100px) {
+    .workbench { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    .viewer__inner { width: min(100%, 920px); }
+    .rail {
+      position: static;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      max-height: none;
+      overflow: visible;
+      padding: 0;
+      border-radius: 0;
+      gap: 12px;
+      align-items: start;
+    }
+    .card--pilot { grid-column: 1 / -1; }
+    .card--board { grid-column: 1; }
+    .card--result { grid-column: 2; }
+    .card--readings { grid-column: 1 / -1; }
+  }
+  @media (max-width: 720px) {
+    .page { padding: 15px 12px 20px; }
+    .topbar { margin-bottom: 12px; gap: 8px 10px; }
+    .brand { gap: 10px; }
+    .brand__mark { width: 38px; height: 38px; border-radius: 10px; box-shadow: 3px 3px 0 rgba(185, 60, 32, .9); }
+    .brand__mark svg { width: 23px; height: 23px; }
+    .eyebrow { font-size: 10px; letter-spacing: .15em; }
+    .mode-chip { white-space: normal; font-size: 11px; }
+    .topbar__right { width: 100%; justify-content: space-between; margin-left: 0; }
+    .workbench { gap: 14px; }
+    .stage-frame { padding: 6px 6px 0; border-radius: 13px; box-shadow: 6px 8px 0 rgba(23, 33, 30, .10), 0 22px 44px -28px rgba(14, 23, 19, .6); }
+    .stage-foot { padding: 6px 3px 6px; }
+    .stage-chip { font-size: 10.5px; }
+    .frame-chip { font-size: 10px; }
+    .stage__placeholder { padding: 16px; }
+    .placeholder-target { width: 46px; height: 46px; margin-bottom: 4px; }
+    .stage__placeholder span { font-size: 11.5px; }
+    .stage__veil { padding: 16px; }
+    .veil-mark { width: 34px; height: 34px; margin-bottom: 3px; }
+    .veil-mark svg { width: 18px; height: 18px; }
+    .stage__veil p { font-size: 11.5px; line-height: 1.55; }
+    .meta-note { font-size: 11px; }
+    .rail { display: flex; flex-direction: column; align-items: stretch; gap: 11px; }
+    .card { padding: 13px 13px; border-radius: 15px; }
+    .card--pilot { padding: 14px 13px 11px; }
+    .card--pilot h2 { font-size: 21px; }
+    .confirm__inner { padding: 21px 18px 17px; }
+    .confirm h2 { font-size: 24px; }
+  }
+  @media (max-width: 350px) {
+    .action { padding: 8px 8px; }
+    .action strong { font-size: 13.5px; }
+    .action__icon { width: 15px; height: 15px; }
+    .res-metric__value strong { font-size: 17px; }
+    .pose-cell { padding: 6px 6px 7px; }
+    .metric-value strong { font-size: 14.5px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+    .placeholder-target .spin, .state-pill[data-tone="live"] .state-dot, .stage-badge[data-tone="live"] .stage-badge__dot { animation: none !important; }
+  }
+  @media (prefers-contrast: more) {
+    :root { --line: rgba(23, 33, 30, .34); --line-strong: rgba(23, 33, 30, .6); --muted: #44514a; }
+    .card { background: #fffdf7; }
+    .action:disabled { opacity: .55; }
+  }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到操作面板</a>
+<span class="sr-only" id="srStatus" aria-live="polite" aria-atomic="true"></span>
+
+<div class="page">
+  <noscript>
+    <p class="noscript">此预览台需要启用 JavaScript，才能读取实时状态、显示标注画面并提交手动操作。</p>
+  </noscript>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand__mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none">
+          <circle cx="16" cy="16" r="10.5" stroke="currentColor" stroke-width="1.6"/>
+          <circle cx="16" cy="16" r="4" fill="#f0b34e"/>
+          <path d="M16 2.5v7M16 22.5v7M2.5 16h7M22.5 16h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <div class="brand__text">
+        <p class="eyebrow">相机标定 · 现场工作台</p>
+        <div class="brand__row">
+          <h1>标定预览台</h1>
+          <span class="mode-chip">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="2"/><path d="M5.3 7V5.2a2.7 2.7 0 0 1 5.4 0V7"/></svg>
+            候选模式 · 不写配置 · 不控制设备
+          </span>
+        </div>
+      </div>
+    </div>
+    <div class="topbar__right">
+      <div class="state-pill" id="statePill" data-tone="neutral">
+        <span class="state-dot" aria-hidden="true"></span>
+        <span id="stateLabel">正在连接</span>
+      </div>
+      <span class="updated" id="lastUpdate">尚未更新</span>
+    </div>
+  </header>
+
+  <main class="workbench" id="main" tabindex="-1">
+    <section class="viewer" aria-label="实时标注画面">
+      <div class="viewer__inner">
+        <div class="demo-strip" id="demoStrip" hidden>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 4.9v.1"/></svg>
+          <span>只读演示 · 画面与读数均为演示内容，不能采集或计算；仍可退出预览。</span>
+        </div>
+
+        <div class="stage-frame">
+          <div class="stage" id="stage" data-state="connecting">
+            <img class="frame-img" id="frameImg" alt="标注预览画面（尚未加载）" draggable="false" decoding="async">
+
+            <div class="stage-brackets" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+            <div class="stage__placeholder" id="placeholder">
+              <svg class="placeholder-target" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <circle class="spin" cx="32" cy="32" r="23" stroke="currentColor" stroke-width="1.2" stroke-dasharray="3 5"/>
+                <circle cx="32" cy="32" r="13.5" stroke="currentColor" stroke-width="1.2" opacity=".55"/>
+                <path d="M32 4v12M32 48v12M4 32h12M48 32h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                <circle cx="32" cy="32" r="3.5" fill="currentColor"/>
+              </svg>
+              <strong id="placeholderTitle">正在读取预览状态…</strong>
+              <span id="placeholderSub">实时标注画面会显示在这里</span>
+            </div>
+
+            <div class="stage__veil" id="veil" data-tone="warn" role="status" hidden>
+              <span class="veil-mark" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.2 17.2 16H2.8L10 3.2Z"/><path d="M10 8.2v3.6M10 14.1v.1"/></svg>
+              </span>
+              <strong id="veilTitle">画面已过期</strong>
+              <p id="veilSub">当前显示的是最后一帧，不能用于采集或计算。</p>
+            </div>
+
+          </div>
+          <div class="stage-foot">
+            <div class="stage-chip stage-badge" id="stageBadge" data-tone="neutral">
+              <span class="stage-badge__dot" aria-hidden="true"></span>
+              <span id="stageBadgeLabel">等待画面</span>
+            </div>
+            <div class="stage-chip frame-chip">
+              <span id="frameChipFrame">帧 —</span>
+              <span aria-hidden="true">·</span>
+              <span id="frameChipDims">分辨率 —</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="meta-block">
+          <dl class="meta-strip" id="metaStrip">
+            <div class="meta-item"><dt>S/N</dt><dd id="metaSn">—</dd></div>
+            <div class="meta-item"><dt>预览刷新</dt><dd id="metaFps">—</dd></div>
+            <div class="meta-item"><dt>曝光配置</dt><dd id="metaExp">—</dd></div>
+            <div class="meta-item"><dt>增益配置</dt><dd id="metaGain">—</dd></div>
+          </dl>
+          <p class="meta-note">曝光与增益为配置值，不是实测值。画面与指令只在本机与预览服务之间传输，不上传外部。</p>
+        </div>
+      </div>
+    </section>
+
+    <aside class="rail" tabindex="0" aria-label="操作与读数面板（可滚动）">
+      <section class="card card--pilot" aria-labelledby="pilotTitle">
+        <div class="pilot__body">
+          <div class="pilot__head">
+            <span class="pilot__kicker">操作引导</span>
+            <span class="pilot__flag">仅手动执行</span>
+          </div>
+          <h2 id="pilotTitle">正在连接预览服务</h2>
+          <p class="guide-text" id="guideText">正在读取设备状态，尚未收到实时画面。连上之前不会发送任何指令。</p>
+          <div class="server-msg">
+            <span class="server-msg__label" id="serverMsgLabel">设备提示</span>
+            <p id="serverMessage" class="is-muted">等待服务端提示…</p>
+          </div>
+
+          <div class="actions" role="group" aria-label="手动操作">
+            <button type="button" class="action action--save" id="btnSave" aria-keyshortcuts="S" disabled>
+              <span class="action__top">
+                <span class="action__icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="14" height="14" rx="3.5"/><path d="M10 6.6v6.8M6.6 10h6.8"/></svg></span>
+                <kbd aria-hidden="true">S</kbd>
+              </span>
+              <strong>采集拟合样本</strong>
+              <small>加入拟合组</small>
+            </button>
+            <button type="button" class="action action--holdout" id="btnHoldout" disabled>
+              <span class="action__top">
+                <span class="action__icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.6 16 4.7v4.6c0 3.7-2.4 6.3-6 8.1-3.6-1.8-6-4.4-6-8.1V4.7L10 2.6Z"/><path d="m7.2 9.9 2 2 3.6-3.8"/></svg></span>
+                <span class="action__flag" aria-hidden="true">独立</span>
+              </span>
+              <strong>采集验证样本</strong>
+              <small>不参与拟合</small>
+            </button>
+            <button type="button" class="action action--solve" id="btnSolve" aria-keyshortcuts="T" aria-haspopup="dialog" disabled>
+              <span class="action__top">
+                <span class="action__icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V4.5A1.5 1.5 0 0 1 4.5 3H7M13 3h2.5A1.5 1.5 0 0 1 17 4.5V7M17 13v2.5a1.5 1.5 0 0 1-1.5 1.5H13M7 17H4.5A1.5 1.5 0 0 1 3 15.5V13"/><circle cx="10" cy="10" r="2.6"/></svg></span>
+                <kbd aria-hidden="true">T</kbd>
+              </span>
+              <strong>计算候选标定</strong>
+              <small>仅出候选 · 不写配置</small>
+            </button>
+            <button type="button" class="action action--quit" id="btnQuit" aria-keyshortcuts="Q" aria-haspopup="dialog">
+              <span class="action__top">
+                <span class="action__icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.8v7"/><path d="M6 5.3a6.2 6.2 0 1 0 8 0"/></svg></span>
+                <kbd aria-hidden="true">Q</kbd>
+              </span>
+              <strong>退出预览</strong>
+              <small>停止预览服务</small>
+            </button>
+          </div>
+
+          <p class="feedback" id="feedback" tabindex="-1" role="status" aria-live="polite" aria-atomic="true" data-tone="info">
+            <span class="feedback__tag" id="feedbackTag">快捷键</span>
+            <span id="feedbackText">S 采集拟合；T 计算、Q 退出前都会确认。</span>
+          </p>
+        </div>
+      </section>
+
+      <section class="card card--board" id="boardCard" aria-labelledby="boardHeading">
+        <div class="card__head">
+          <h2 id="boardHeading">样本板</h2>
+          <span class="badge" id="boardBadge">分组固定</span>
+        </div>
+        <div class="board">
+          <div class="board-cell board-cell--fit">
+            <span class="board-cell__label">拟合组 <code>fit</code></span>
+            <strong id="fitCount">—</strong>
+            <span class="board-cell__caption">用于求解 · 至少 10 张</span>
+          </div>
+          <div class="board-cell board-cell--holdout">
+            <span class="board-cell__label">验证组 <code>holdout</code></span>
+            <strong id="holdoutCount">—</strong>
+            <span class="board-cell__caption">不参与拟合 · 至少 3 张</span>
+          </div>
+        </div>
+        <p class="verify-note">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="2"/><path d="M5.3 7V5.2a2.7 2.7 0 0 1 5.4 0V7"/></svg>
+          <span><strong>标定板与基座全程固定</strong>，只手动转动云台，停稳后再采集。验证组不参与拟合，用 <code>holdout_px</code>（验证重投影）和 <code>world_p95_mm</code>（世界中心漂移）独立检验候选结果。</span>
+        </p>
+      </section>
+
+      <section class="card card--result" id="resultCard" aria-labelledby="resultHeading">
+        <div class="card__head">
+          <h2 id="resultHeading">候选结果</h2>
+          <span class="badge" id="resultBadge">候选 · 未写配置</span>
+        </div>
+
+        <div class="result-empty" id="resultEmpty">
+          <strong>尚无候选结果</strong>
+          <p>点击「计算候选标定」后，这里会显示拟合重投影、中心漂移 P95 与验证重投影。</p>
+        </div>
+
+        <div class="result-body" id="resultBody" hidden>
+          <div class="result-statusline">
+            <span class="result-state" id="resultState" data-tone="candidate">候选结果</span>
+            <span class="result-sub">服务端状态：<code id="resultRawStatus">—</code></span>
+          </div>
+          <div class="result-grid">
+            <div class="res-metric" title="reprojection_px：拟合样本的相机重投影误差">
+              <span class="res-metric__label">拟合重投影</span>
+              <div class="res-metric__value"><strong id="resReproj">—</strong><small>px</small></div>
+            </div>
+            <div class="res-metric" title="world_p95_mm：验证组世界坐标中心相对拟合参考的漂移 P95">
+              <span class="res-metric__label">中心漂移 P95</span>
+              <div class="res-metric__value"><strong id="resWorld">—</strong><small>mm</small></div>
+            </div>
+            <div class="res-metric res-metric--holdout" title="holdout_px：验证组独立重投影误差">
+              <span class="res-metric__label">验证重投影</span>
+              <div class="res-metric__value"><strong id="resHoldout">—</strong><small>px</small></div>
+            </div>
+          </div>
+          <div class="result-advice" id="resAdviceBox">
+            <span class="result-advice__label">服务端建议</span>
+            <p id="resAdvice">—</p>
+          </div>
+        </div>
+
+        <p class="card-foot">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="2"/><path d="M5.3 7V5.2a2.7 2.7 0 0 1 5.4 0V7"/></svg>
+          <span>只生成候选参数，不会写入设备或配置文件；是否采用由你决定。</span>
+        </p>
+      </section>
+
+      <section class="card card--readings readings" id="readingsCard" aria-labelledby="readingsHeading">
+        <div class="card__head">
+          <h2 id="readingsHeading">画面读数</h2>
+          <span class="badge" id="readingsBadge">等待数据</span>
+        </div>
+        <div class="readings-body">
+          <div class="pose-head">
+            <span class="pose-head__label">标定板姿态</span>
+            <span class="chip" id="stableBadge" data-tone="neutral">稳定性未知</span>
+          </div>
+          <div class="pose-grid">
+            <div class="pose-cell">
+              <span class="metric-label">偏航 <code>yaw</code></span>
+              <div class="metric-value"><strong id="valYaw">—</strong></div>
+            </div>
+            <div class="pose-cell">
+              <span class="metric-label">俯仰 <code>pitch</code></span>
+              <div class="metric-value"><strong id="valPitch">—</strong></div>
+            </div>
+            <div class="pose-cell">
+              <span class="metric-label">横滚 <code>roll</code></span>
+              <div class="metric-value"><strong id="valRoll">—</strong></div>
+            </div>
+          </div>
+          <div class="quality-grid">
+            <div class="quality-cell" title="sharp">
+              <span class="metric-label">清晰度</span>
+              <div class="metric-value"><strong id="valSharp">—</strong></div>
+            </div>
+            <div class="quality-cell" title="peak">
+              <span class="metric-label">峰值</span>
+              <div class="metric-value"><strong id="valPeak">—</strong></div>
+            </div>
+            <div class="quality-cell" title="brightness">
+              <span class="metric-label">亮度</span>
+              <div class="metric-value"><strong id="valBrightness">—</strong></div>
+            </div>
+            <div class="quality-cell" title="saturated_pct">
+              <span class="metric-label">饱和占比</span>
+              <div class="metric-value"><strong id="valSaturated">—</strong></div>
+            </div>
+            <div class="quality-cell" title="black_pct">
+              <span class="metric-label">全黑占比</span>
+              <div class="metric-value"><strong id="valBlack">—</strong></div>
+            </div>
+            <div class="quality-cell" title="corners / expected">
+              <span class="metric-label">角点</span>
+              <div class="metric-value"><strong id="valCorners">—</strong></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </main>
+</div>
+
+<dialog class="confirm" id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmDesc confirmNote">
+  <div class="confirm__inner">
+    <p class="confirm__kicker" id="confirmKicker">操作前确认</p>
+    <h2 id="confirmTitle">确认操作？</h2>
+    <p class="confirm__desc" id="confirmDesc"></p>
+    <p class="confirm__note" id="confirmNote">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="2"/><path d="M5.3 7V5.2a2.7 2.7 0 0 1 5.4 0V7"/></svg>
+      <span id="confirmNoteText">只生成候选参数，不会写入设备或配置文件，也不会移动或控制设备。</span>
+    </p>
+    <div class="confirm__actions">
+      <button type="button" class="btn btn--ghost" id="confirmCancel" autofocus>取消</button>
+      <button type="button" class="btn btn--primary" id="confirmOk">确认计算</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(function () {
+  'use strict';
+
+  var POLL_MS = 250;
+  var STATUS_TIMEOUT_MS = 1500;
+  var ACTION_TIMEOUT_MS = 8000;
+  var FRAME_RETRY_MS = 1200;
+  var DASH = '—';
+
+  function $(id) { return document.getElementById(id); }
+
+  var el = {
+    rail: document.querySelector('.rail'),
+    srStatus: $('srStatus'),
+    statePill: $('statePill'), stateLabel: $('stateLabel'), lastUpdate: $('lastUpdate'),
+    demoStrip: $('demoStrip'),
+    stage: $('stage'), frameImg: $('frameImg'), placeholder: $('placeholder'),
+    placeholderTitle: $('placeholderTitle'), placeholderSub: $('placeholderSub'),
+    veil: $('veil'), veilTitle: $('veilTitle'), veilSub: $('veilSub'),
+    stageBadge: $('stageBadge'), stageBadgeLabel: $('stageBadgeLabel'),
+    frameChipFrame: $('frameChipFrame'), frameChipDims: $('frameChipDims'),
+    metaStrip: $('metaStrip'), metaSn: $('metaSn'), metaFps: $('metaFps'),
+    metaExp: $('metaExp'), metaGain: $('metaGain'),
+    pilotTitle: $('pilotTitle'), guideText: $('guideText'),
+    serverMsgLabel: $('serverMsgLabel'), serverMessage: $('serverMessage'),
+    btnSave: $('btnSave'), btnHoldout: $('btnHoldout'), btnSolve: $('btnSolve'), btnQuit: $('btnQuit'),
+    feedback: $('feedback'), feedbackTag: $('feedbackTag'), feedbackText: $('feedbackText'),
+    boardCard: $('boardCard'), boardBadge: $('boardBadge'), fitCount: $('fitCount'), holdoutCount: $('holdoutCount'),
+    resultCard: $('resultCard'), resultBadge: $('resultBadge'),
+    resultEmpty: $('resultEmpty'), resultBody: $('resultBody'),
+    resultState: $('resultState'), resultRawStatus: $('resultRawStatus'),
+    resReproj: $('resReproj'), resWorld: $('resWorld'), resHoldout: $('resHoldout'),
+    resAdviceBox: $('resAdviceBox'), resAdvice: $('resAdvice'),
+    readingsCard: $('readingsCard'), readingsBadge: $('readingsBadge'), stableBadge: $('stableBadge'),
+    valYaw: $('valYaw'), valPitch: $('valPitch'), valRoll: $('valRoll'),
+    valSharp: $('valSharp'), valPeak: $('valPeak'), valBrightness: $('valBrightness'),
+    valSaturated: $('valSaturated'), valBlack: $('valBlack'), valCorners: $('valCorners'),
+    confirmDialog: $('confirmDialog'), confirmKicker: $('confirmKicker'), confirmTitle: $('confirmTitle'),
+    confirmDesc: $('confirmDesc'), confirmNoteText: $('confirmNoteText'), confirmCancel: $('confirmCancel'), confirmOk: $('confirmOk')
+  };
+
+  var STATE_META = {
+    connecting: { label: '正在连接', tone: 'neutral', badge: '等待画面', alt: '等待画面' },
+    waiting: { label: '等待首帧', tone: 'warn', badge: '等待画面', alt: '等待首帧' },
+    linkdown: { label: '连接中断', tone: 'danger', badge: '连接中断', alt: '与预览服务连接中断' },
+    demo: { label: '只读演示', tone: 'demo', badge: '演示画面 · 只读', alt: '只读演示画面' },
+    'demo-stale': { label: '演示 · 画面过期', tone: 'warn', badge: '演示画面 · 过期', alt: '演示画面已过期' },
+    stale: { label: '画面过期', tone: 'warn', badge: '画面过期', alt: '画面已过期' },
+    offline: { label: '设备离线', tone: 'danger', badge: '设备离线', alt: '设备离线' },
+    unknown: { label: '状态未知', tone: 'warn', badge: '状态未知', alt: '状态未知' },
+    pending: { label: '指令执行中', tone: 'warn', badge: '实时画面', alt: '实时画面，指令执行中' },
+    ready: { label: '实时就绪', tone: 'live', badge: '实时画面', alt: '实时画面，可以采集' },
+    notready: { label: '未就绪', tone: 'neutral', badge: '实时画面', alt: '实时画面，尚未就绪' },
+    quitting: { label: '正在退出', tone: 'neutral', badge: '正在退出', alt: '正在退出预览' },
+    exited: { label: '已退出', tone: 'neutral', badge: '已退出', alt: '预览服务已退出' }
+  };
+
+  var VEILS = {
+    linkdown: { title: '预览服务连接中断', sub: '正在自动重试；恢复前不会发送指令，也不会刷新读数。', tone: 'danger' },
+    stale: { title: '画面已过期', sub: '当前显示的是最后一帧，不能用于采集或计算。', tone: 'warn' },
+    'demo-stale': { title: '演示画面已过期', sub: '当前仍为只读演示；画面恢复前不会显示为实时。', tone: 'warn' },
+    offline: { title: '设备离线', sub: '已暂停采集与计算，等待预览进程重新上线。', tone: 'danger' },
+    unknown: { title: '状态数据不完整', sub: '等待服务端上报设备状态，暂不能采集或计算。', tone: 'warn' },
+    quitting: { title: '已请求退出预览服务', sub: '预览进程停止后，页面会显示为已退出。', tone: 'neutral' },
+    exited: { title: '预览服务已退出', sub: '可以关闭此页面；再次使用请重新启动预览服务。', tone: 'neutral' }
+  };
+  var FRAME_ERROR_VEIL = { title: '画面加载失败', sub: '正在重试获取最新帧；如果持续失败，请检查预览服务。', tone: 'warn' };
+
+  var DIM_STATES = { linkdown: 1, offline: 1, stale: 1, 'demo-stale': 1, quitting: 1, exited: 1 };
+  var FROZEN_STATES = { linkdown: 1, offline: 1, stale: 1, 'demo-stale': 1, unknown: 1, quitting: 1, exited: 1 };
+
+  var linkUp = true;
+  var everConnected = false;
+  var failCount = 0;
+  var status = null;
+  var lastUpdateAt = null;
+  var submitting = false;
+  var pendingHint = false;
+  var hintSetAt = 0;
+  var pollStartedAt = 0;
+  var quitRequested = false;
+  var dialogMode = null;
+  var lastAnnouncedState = null;
+  var lastResultSig;
+  var announceTimer = null;
+  var pollTimer = null;
+  var pollInFlight = false;
+
+  var loadedFrame = null;
+  var requestedFrame = null;
+  var frameToken = 0;
+  var frameLoading = false;
+  var frameLoadError = false;
+  var frameFailedAt = 0;
+  var hasFrame = false;
+
+  function isNum(v) { return typeof v === 'number' && Number.isFinite(v); }
+  function asText(v) { return typeof v === 'string' && v.trim() ? v.trim() : null; }
+  function asObject(v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : null; }
+  function isCount(v) { return isNum(v) && v >= 0; }
+  function setText(node, text) { if (node && node.textContent !== text) node.textContent = text; }
+  function setAttr(node, name, value) { if (node && node.getAttribute(name) !== value) node.setAttribute(name, value); }
+
+  function fmtFixed(v, digits) {
+    if (!isNum(v)) return DASH;
+    var text = v.toFixed(digits);
+    return /^-0(?:\.0+)?$/.test(text) ? text.slice(1) : text;
+  }
+  function fmtMetric(v) {
+    if (!isNum(v)) return DASH;
+    var a = Math.abs(v);
+    return fmtFixed(v, a >= 1000 ? 0 : a >= 100 ? 1 : 2);
+  }
+  function fmtErrorMetric(v) {
+    if (!isNum(v) || v < 0) return DASH;
+    return fmtFixed(v, v > 0 && v < 0.1 ? 3 : 2);
+  }
+  function fmtCount(v) {
+    if (!isNum(v) || v < 0) return DASH;
+    return fmtFixed(v, Number.isInteger(v) ? 0 : 1);
+  }
+  function fmtAngle(v) { return isNum(v) ? fmtFixed(v, 2) + '°' : DASH; }
+  function fmtPct(v) { return isNum(v) ? fmtMetric(v) + '%' : DASH; }
+  function fmtExposure(v) { return isNum(v) && v >= 0 ? fmtFixed(v, Number.isInteger(v) ? 0 : 1) : null; }
+  function fmtClock(date) {
+    try { return date.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
+    catch (err) {
+      function pad(n) { return n < 10 ? '0' + n : '' + n; }
+      return pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+    }
+  }
+  function waitingForFirstFrame(s) {
+    return s.stale === true && s.demo !== true &&
+      (!isNum(s.frame) || s.frame <= 0 || !isNum(s.width) || s.width <= 0);
+  }
+
+  function computeState() {
+    if (quitRequested) return linkUp ? 'quitting' : 'exited';
+    if (!linkUp) return 'linkdown';
+    if (!status) return 'connecting';
+    var s = status;
+    if (s.stale === true) {
+      if (s.demo === true) return 'demo-stale';
+      return waitingForFirstFrame(s) ? 'waiting' : 'stale';
+    }
+    if (s.demo === true) return 'demo';
+    if (s.online !== true) return s.online === false ? 'offline' : 'unknown';
+    if (s.pending === true) return 'pending';
+    if (s.ready === true) return 'ready';
+    return 'notready';
+  }
+
+  function captureReason() {
+    if (quitRequested) return linkUp ? '正在退出预览服务。' : '预览服务已退出。';
+    if (!linkUp) return '预览服务未连接，指令不会发送。';
+    if (!status) return '正在读取设备状态，暂不能采集。';
+    var s = status;
+    if (s.demo === true) return '只读演示模式，不能采集样本。';
+    if (s.stale === true) return waitingForFirstFrame(s) ? '首帧画面尚未到达，暂不能采集。' : '画面已过期，不能采集。';
+    if (s.online !== true) return s.online === false ? '预览进程离线，暂不能采集。' : '状态不完整，暂不能采集。';
+    if (s.pending === true) return '后台正在执行指令，请稍候。';
+    if (s.ready !== true) return '画面尚未就绪，暂不能采集。';
+    if (submitting) return '正在发送指令，请稍候。';
+    if (pendingHint) return '上一条指令正在确认，请稍候。';
+    return null;
+  }
+
+  function solveReason() {
+    if (quitRequested) return linkUp ? '正在退出预览服务。' : '预览服务已退出。';
+    if (!linkUp) return '预览服务未连接，指令不会发送。';
+    if (!status) return '正在读取设备状态，暂不能计算。';
+    var s = status;
+    if (s.demo === true) return '只读演示模式，不能计算候选标定。';
+    if (s.stale === true) return waitingForFirstFrame(s) ? '首帧画面尚未到达，暂不能计算。' : '画面已过期，不能计算。';
+    if (s.online !== true) return s.online === false ? '预览进程离线，暂不能计算。' : '状态不完整，暂不能计算。';
+    if (s.pending === true) return '后台正在执行指令，请稍候。';
+    if (s.can_solve !== true) return '服务端尚未允许计算：样本数量或转动角度还不够。';
+    if (submitting) return '正在发送指令，请稍候。';
+    if (pendingHint) return '上一条指令正在确认，请稍候。';
+    return null;
+  }
+
+  function quitReason() {
+    if (quitRequested) return linkUp ? '退出指令已提交，请稍候。' : '预览服务已退出。';
+    if (!linkUp) return '无法连接预览服务，退出指令未发送。';
+    if (status && status.pending === true) return '后台正在执行指令，请稍候再退出。';
+    if (submitting) return '正在发送指令，请稍候。';
+    if (pendingHint) return '上一条指令正在确认，请稍候。';
+    return null;
+  }
+
+  function readyGuide(s) {
+    var fit = isCount(s.fit) ? s.fit : null;
+    var hold = isCount(s.holdout) ? s.holdout : null;
+    if (s.can_solve === true) {
+      if (hold !== null && hold > 0) {
+        return { title: '画面稳定，可以采集', text: '服务端已允许计算：按 T 生成候选标定，只作候选、不写配置；仍可继续补采。' };
+      }
+      return { title: '画面稳定，可以采集', text: '服务端已允许计算，但验证样本数量未确认；建议先补采，再按 T 计算。' };
+    }
+    if (fit === null || hold === null) {
+      return { title: '画面稳定，可以采集', text: '保持标定板固定，按 S 采集拟合样本；再手动转动云台换角度，停稳后采集独立验证样本。' };
+    }
+    if (fit === 0) {
+      return { title: '画面稳定，可以采集', text: '保持标定板固定，按 S 采集拟合样本；再手动转动云台换角度，停稳后采集独立验证样本。' };
+    }
+    if (hold === 0) {
+      return { title: '画面稳定，可以采集', text: '保持标定板固定，手动转动云台换角度并停稳，再采集不参与拟合的验证样本。' };
+    }
+    return { title: '画面稳定，可以采集', text: '保持标定板固定，手动转动云台覆盖更大角度并停稳补采；服务端允许后再按 T 计算。' };
+  }
+
+  function getGuide(state) {
+    var s = status || {};
+    switch (state) {
+      case 'connecting':
+        return { title: '正在连接预览服务', text: '正在读取设备状态，尚未收到实时画面。连上之前不会发送任何指令。' };
+      case 'waiting':
+        return { title: '正在等待第一帧', text: '预览进程已连接，首帧画面还没到。请查看小电脑终端提示；画面到达后这里会自动刷新。' };
+      case 'linkdown':
+        return { title: '无法连接预览服务', text: '请确认本机到 Linux 预览进程的 SSH 隧道仍在运行。页面会持续重试；恢复前不会发送任何指令。' };
+      case 'demo':
+        return { title: '只读演示', text: '当前画面与读数均为演示内容，不是真实设备数据。采集与计算已锁定，仅可退出预览。' };
+      case 'demo-stale':
+        return { title: '演示画面已过期', text: '演示数据已暂停刷新，仍为只读状态，不能采集或计算；仅可退出预览。' };
+      case 'stale':
+        return { title: '画面已过期', text: '现在显示的不是最新实时帧，不能用旧帧采集或计算。请检查相机与采集进程，等画面恢复后再操作。' };
+      case 'offline':
+        return { title: '设备离线', text: '预览服务仍可连接，但采集进程不在线。在进程恢复前不能采集或计算，请查看小电脑终端提示。' };
+      case 'unknown':
+        return { title: '等待完整状态', text: '服务端尚未上报完整的在线或就绪状态，暂不能采集或计算。请稍候；若持续如此，请检查预览服务。' };
+      case 'pending':
+        return { title: '指令已排队，正在执行', text: '后台正在处理上一条指令。请等待完成，不要重复操作；完成后读数会自动刷新。' };
+      case 'quitting':
+        return { title: '已请求退出预览服务', text: '退出指令已提交。预览进程停止后，页面会显示已退出，届时可直接关闭此页面。' };
+      case 'exited':
+        return { title: '预览服务已退出', text: '与预览服务的连接已经断开。可以关闭此页面；需要再次使用时，请重新启动 Linux 端的预览服务。' };
+      case 'ready':
+        return readyGuide(s);
+      case 'notready':
+      default: {
+        var text = '保持标定板固定，按「设备提示」调整云台角度或光照，停稳后再采集。';
+        if (s.can_solve === true) text += ' 服务端已允许计算，可按 T。';
+        return { title: '暂不能采集', text: text };
+      }
+    }
+  }
+
+  function setFeedback(text, tone, tag) {
+    var tags = { info: '说明', ok: '已排队', warn: '提示', error: '未发送' };
+    el.feedback.dataset.tone = tone || 'info';
+    setText(el.feedbackTag, tag || tags[tone] || '提示');
+    setText(el.feedbackText, text);
+  }
+
+  // ── 帧图加载 ─────────────────────────────
+  function frameDisplayable() {
+    if (quitRequested || !linkUp || !status) return false;
+    if (status.stale === true) return false;
+    return status.online === true || status.demo === true;
+  }
+
+  function requestFrame(frame) {
+    requestedFrame = frame;
+    frameLoading = true;
+    frameLoadError = false;
+    var token = ++frameToken;
+    var img = el.frameImg;
+    img.onload = function () {
+      if (token !== frameToken) return;
+      frameLoading = false;
+      frameLoadError = false;
+      loadedFrame = frame;
+      hasFrame = true;
+      render();
+    };
+    img.onerror = function () {
+      if (token !== frameToken) return;
+      frameLoading = false;
+      frameLoadError = true;
+      frameFailedAt = Date.now();
+      render();
+    };
+    img.src = '/preview.jpg?f=' + encodeURIComponent(String(frame));
+  }
+
+  function syncFrame() {
+    if (!frameDisplayable()) {
+      if (frameLoading) {
+        frameToken++;
+        frameLoading = false;
+      }
+      requestedFrame = null;
+      frameLoadError = false;
+      return;
+    }
+    if (!isNum(status.frame)) return;
+    var frame = Math.trunc(status.frame);
+    if (frame === loadedFrame) return;
+    if (frame === requestedFrame) {
+      if (frameLoadError && Date.now() - frameFailedAt >= FRAME_RETRY_MS) requestFrame(frame);
+      return;
+    }
+    requestFrame(frame);
+  }
+
+  function invalidateFrameRequest() {
+    frameToken++;
+    frameLoading = false;
+    requestedFrame = null;
+    frameLoadError = false;
+  }
+
+  // ── 渲染 ─────────────────────────────────
+  function render() {
+    var s = status || {};
+    var hasStatus = status !== null;
+    var state = computeState();
+    var meta = STATE_META[state];
+    var guide = getGuide(state);
+
+    el.statePill.dataset.tone = meta.tone;
+    setText(el.stateLabel, meta.label);
+    el.stage.dataset.state = state;
+
+    if (lastUpdateAt) setText(el.lastUpdate, (linkUp ? '更新于 ' : '最后更新 ') + fmtClock(lastUpdateAt));
+    else setText(el.lastUpdate, '尚未更新');
+
+    var frameNo = loadedFrame !== null ? loadedFrame : (isNum(s.frame) ? Math.trunc(s.frame) : null);
+    var dimsOk = isNum(s.width) && s.width > 0 && isNum(s.height) && s.height > 0;
+    setText(el.frameChipFrame, frameNo !== null ? '#' + frameNo : '帧 —');
+    setText(el.frameChipDims, dimsOk ? Math.round(s.width) + '×' + Math.round(s.height) : '分辨率 —');
+    el.stageBadge.dataset.tone = meta.tone;
+    setText(el.stageBadgeLabel, meta.badge);
+
+    var veil = VEILS[state] || null;
+    if (!veil && frameLoadError && hasStatus) veil = FRAME_ERROR_VEIL;
+    el.veil.hidden = !veil;
+    if (veil) {
+      el.veil.dataset.tone = veil.tone;
+      setText(el.veilTitle, veil.title);
+      setText(el.veilSub, veil.sub);
+    }
+
+    var showPlaceholder = !hasFrame && !veil;
+    el.placeholder.hidden = !showPlaceholder;
+    if (showPlaceholder) {
+      if (state === 'connecting') {
+        setText(el.placeholderTitle, '正在读取预览状态…');
+        setText(el.placeholderSub, '实时标注画面会显示在这里');
+      } else if (state === 'waiting') {
+        setText(el.placeholderTitle, '正在等待第一帧画面…');
+        setText(el.placeholderSub, '请查看小电脑终端提示；首帧到达后会自动显示');
+      } else {
+        setText(el.placeholderTitle, '正在获取实时画面…');
+        setText(el.placeholderSub, '首帧到达后会显示在这里');
+      }
+    }
+
+    el.stage.classList.toggle('has-frame', hasFrame);
+    el.stage.classList.toggle('is-dimmed', !!DIM_STATES[state]);
+    el.stage.classList.toggle('is-frame-error', frameLoadError);
+    setAttr(el.frameImg, 'alt', hasFrame ? '标注预览画面，第 ' + loadedFrame + ' 帧，' + meta.alt : '标注预览画面（尚未加载）');
+
+    el.demoStrip.hidden = !(linkUp && !quitRequested && s.demo === true);
+
+    setText(el.pilotTitle, guide.title);
+    setText(el.guideText, guide.text);
+
+    var msg = hasStatus ? asText(s.message) : null;
+    setText(el.serverMsgLabel, hasStatus && !linkUp && !quitRequested ? '设备提示 · 最后已知' : '设备提示');
+    setText(el.serverMessage, msg || (hasStatus ? '服务端未提供提示。' : '等待服务端提示…'));
+    el.serverMessage.classList.toggle('is-muted', !msg);
+
+    var demoish = hasStatus && s.demo === true;
+    var frozen = !linkUp || !!FROZEN_STATES[state];
+
+    setText(el.fitCount, fmtCount(s.fit));
+    setText(el.holdoutCount, fmtCount(s.holdout));
+    setText(el.boardBadge, demoish ? '分组固定 · 演示' : '分组固定');
+    el.boardCard.classList.toggle('is-frozen', frozen);
+
+    var r = asObject(s.result);
+    var resultSig = r ? [asText(r.status), r.reprojection_px, r.world_p95_mm, r.holdout_px, asText(r.advice)].join('|') : '';
+    var shouldReveal = lastResultSig !== undefined && !!resultSig && resultSig !== lastResultSig;
+    lastResultSig = resultSig;
+
+    renderResult(r, state, demoish, frozen);
+    renderReadings(s, state, demoish, frozen);
+    renderMeta(s, state, frozen);
+    updateActions();
+    guardDialog(state);
+    if (shouldReveal) revealResult();
+
+    if (state !== lastAnnouncedState) {
+      lastAnnouncedState = state;
+      clearTimeout(announceTimer);
+      announceTimer = setTimeout(function () {
+        setText(el.srStatus, '状态：' + meta.label + '。' + guide.title + '。');
+      }, 350);
+    }
+  }
+
+  function revealResult() {
+    if (!el.rail || el.rail.scrollHeight <= el.rail.clientHeight + 4) return;
+    var top = Math.max(0, el.resultCard.offsetTop - 2);
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try { el.rail.scrollTo({ top: top, behavior: reduce ? 'auto' : 'smooth' }); }
+    catch (err) { el.rail.scrollTop = top; }
+  }
+
+  function renderResult(r, state, demoish, frozen) {
+    setText(el.resultBadge, demoish ? '演示结果 · 未写配置' : '候选 · 未写配置');
+    el.resultCard.classList.toggle('is-frozen', frozen && r !== null);
+    el.resultEmpty.hidden = r !== null;
+    el.resultBody.hidden = r === null;
+    if (!r) return;
+
+    var raw = asText(r.status);
+    var failed = !!(raw && /(fail|error|reject|invalid|abort|denied|失败|错误|无效)/i.test(raw));
+    el.resultState.textContent = failed ? '计算失败' : '候选结果';
+    el.resultState.dataset.tone = failed ? 'danger' : 'candidate';
+    setText(el.resultRawStatus, raw || '未提供');
+
+    setText(el.resReproj, fmtErrorMetric(r.reprojection_px));
+    setText(el.resWorld, fmtErrorMetric(r.world_p95_mm));
+    setText(el.resHoldout, fmtErrorMetric(r.holdout_px));
+    setText(el.resAdvice, asText(r.advice) || (failed ? '服务端没有提供失败原因。' : '服务端没有提供建议。'));
+    el.resAdviceBox.classList.toggle('is-failed', failed);
+  }
+
+  function renderReadings(s, state, demoish, frozen) {
+    var badge, tone;
+    if (state === 'demo') { badge = '演示数据'; tone = 'demo'; }
+    else if (state === 'demo-stale') { badge = '演示 · 已过期'; tone = 'warn'; }
+    else if (!linkUp || state === 'exited') { badge = everConnected ? '最后已知' : '等待数据'; tone = 'neutral'; }
+    else if (state === 'quitting') { badge = '正在退出'; tone = 'neutral'; }
+    else if (state === 'stale') { badge = '已过期'; tone = 'warn'; }
+    else if (state === 'waiting' || state === 'connecting') { badge = '等待数据'; tone = 'neutral'; }
+    else if (state === 'offline') { badge = '进程离线'; tone = 'warn'; }
+    else if (state === 'unknown') { badge = '状态未知'; tone = 'warn'; }
+    else { badge = '实时'; tone = 'live'; }
+    setText(el.readingsBadge, badge);
+    el.readingsBadge.dataset.tone = tone;
+    el.readingsCard.classList.toggle('is-frozen', frozen && state !== 'demo');
+
+    setText(el.valYaw, fmtAngle(s.yaw));
+    setText(el.valPitch, fmtAngle(s.pitch));
+    setText(el.valRoll, fmtAngle(s.roll));
+
+    var stable = s.stable === true ? '姿态稳定' : s.stable === false ? '姿态未稳' : '稳定性未知';
+    setText(el.stableBadge, stable);
+    el.stableBadge.dataset.tone = s.stable === true ? 'live' : s.stable === false ? 'warn' : 'neutral';
+
+    setText(el.valSharp, fmtMetric(s.sharp));
+    setText(el.valPeak, fmtMetric(s.peak));
+    setText(el.valBrightness, fmtMetric(s.brightness));
+    setText(el.valSaturated, fmtPct(s.saturated_pct));
+    setText(el.valBlack, fmtPct(s.black_pct));
+    var cornersText = DASH;
+    if (isNum(s.corners) || isNum(s.expected)) cornersText = fmtCount(s.corners) + ' / ' + fmtCount(s.expected);
+    setText(el.valCorners, cornersText);
+  }
+
+  function renderMeta(s, state, frozen) {
+    setText(el.metaSn, asText(s.sn) || DASH);
+    setText(el.metaFps, isNum(s.fps) ? fmtMetric(s.fps) + ' Hz' : DASH);
+    var exp = fmtExposure(s.exposure_us);
+    setText(el.metaExp, exp !== null ? exp + ' µs' : DASH);
+    setText(el.metaGain, isNum(s.gain) ? fmtMetric(s.gain) : DASH);
+    el.metaStrip.classList.toggle('is-frozen', frozen && state !== 'demo');
+  }
+
+  function applyButton(btn, enabled, lockReason, hint) {
+    btn.disabled = !enabled;
+    btn.title = enabled ? hint : lockReason;
+  }
+
+  function updateActions() {
+    var capLock = captureReason();
+    var solLock = solveReason();
+    var quiLock = quitReason();
+    applyButton(el.btnSave, !capLock, capLock, '采集当前帧为拟合样本（快捷键 S）');
+    applyButton(el.btnHoldout, !capLock, capLock, '采集当前帧为独立验证样本（holdout），不参与拟合');
+    applyButton(el.btnSolve, !solLock, solLock, '打开确认后计算候选标定（快捷键 T）');
+    applyButton(el.btnQuit, !quiLock, quiLock, '打开确认后退出预览服务（快捷键 Q）');
+  }
+
+  function guardDialog() {
+    if (!dialogMode || !el.confirmDialog.open) return;
+    var lock = dialogMode === 'solve' ? solveReason() : quitReason();
+    if (lock) {
+      dialogMode = null;
+      el.confirmDialog.close('blocked');
+      setFeedback('状态已变化，确认已取消：' + lock, 'warn', '已取消');
+    }
+  }
+
+  // ── 确认框 ───────────────────────────────
+  function openConfirm(mode) {
+    if (dialogMode || el.confirmDialog.open) return;
+    var lock = mode === 'solve' ? solveReason() : quitReason();
+    if (lock) { setFeedback(lock, 'warn'); return; }
+    dialogMode = mode;
+    if (mode === 'solve') {
+      var s = status || {};
+      var parts = [];
+      if (isCount(s.fit)) parts.push('拟合样本 ' + fmtCount(s.fit) + ' 张');
+      if (isCount(s.holdout)) parts.push('独立验证样本 ' + fmtCount(s.holdout) + ' 张');
+      var counts = (parts.length
+        ? '当前记录：' + parts.join('，') + '。'
+        : '样本数量暂未完整上报。') + '验证组不参与拟合，只用于独立检验（重投影误差与世界中心漂移）。';
+      setText(el.confirmKicker, '计算前确认');
+      setText(el.confirmTitle, '生成候选标定？');
+      setText(el.confirmDesc, counts + ' 计算需要一点时间，结果会显示在本页。');
+      setText(el.confirmNoteText, '只生成候选参数，不会写入设备或配置文件，也不会移动或控制设备。');
+      setText(el.confirmOk, '确认计算');
+      el.confirmOk.className = 'btn btn--primary';
+    } else {
+      setText(el.confirmKicker, '退出前确认');
+      setText(el.confirmTitle, '退出预览服务？');
+      setText(el.confirmDesc, '退出会停止 Linux 端的预览进程，实时画面与本次页面会话将结束。');
+      setText(el.confirmNoteText, '退出不会改写标定配置，也不会移动或控制设备。');
+      setText(el.confirmOk, '确认退出');
+      el.confirmOk.className = 'btn btn--danger';
+    }
+    el.confirmDialog.showModal();
+    document.documentElement.classList.add('modal-open');
+    try { el.confirmCancel.focus({ preventScroll: true }); }
+    catch (err) { el.confirmCancel.focus(); }
+  }
+
+  el.confirmCancel.addEventListener('click', function () {
+    el.confirmDialog.close('cancel');
+  });
+  el.confirmOk.addEventListener('click', function () {
+    var mode = dialogMode;
+    if (!mode) return;
+    var lock = mode === 'solve' ? solveReason() : quitReason();
+    if (lock) {
+      dialogMode = null;
+      el.confirmDialog.close('blocked');
+      setFeedback('状态已变化，确认已取消：' + lock, 'warn', '已取消');
+      return;
+    }
+    dialogMode = null;
+    el.confirmDialog.close('confirm');
+    submitAction(mode);
+  });
+  el.confirmDialog.addEventListener('click', function (e) {
+    if (e.target === el.confirmDialog) el.confirmDialog.close('cancel');
+  });
+  el.confirmDialog.addEventListener('close', function () {
+    dialogMode = null;
+    document.documentElement.classList.remove('modal-open');
+  });
+
+  // ── 提交手动操作 ──────────────────────────
+  function ActionError(message) { this.name = 'ActionError'; this.message = message; }
+  ActionError.prototype = Object.create(Error.prototype);
+
+  var QUEUED_TEXT = {
+    save: '拟合样本采集已排队，等待后台执行。',
+    holdout: '验证样本采集已排队，等待后台执行。',
+    solve: '候选标定计算已排队，等待后台执行。',
+    quit: '退出指令已排队，预览服务即将停止。'
+  };
+  var SENDING_TEXT = {
+    save: '正在提交采集拟合样本…',
+    holdout: '正在提交采集验证样本…',
+    solve: '正在提交计算候选标定…',
+    quit: '正在提交退出预览…'
+  };
+
+  function submitAction(action) {
+    if (submitting) return;
+    var lock = action === 'solve' ? solveReason() : action === 'quit' ? quitReason() : captureReason();
+    if (lock) { setFeedback(lock, 'warn'); return; }
+
+    submitting = true;
+    setFeedback(SENDING_TEXT[action], 'info', '发送中');
+    updateActions();
+
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, ACTION_TIMEOUT_MS);
+    var ok = false;
+
+    fetch('/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Preview': '1' },
+      body: JSON.stringify({ action: action }),
+      cache: 'no-store',
+      signal: ctrl.signal
+    }).then(function (res) {
+      return res.json().catch(function () { return null; }).then(function (payload) {
+        var message = payload && typeof payload.message === 'string' && payload.message.trim() ? payload.message.trim() : null;
+        if (!res.ok) throw new ActionError(message || ('服务端拒绝了请求（HTTP ' + res.status + '）。'));
+        return message;
+      });
+    }).then(function (message) {
+      ok = true;
+      if (action === 'quit') quitRequested = true;
+      pendingHint = true;
+      hintSetAt = Date.now();
+      setFeedback(message || QUEUED_TEXT[action], 'ok', action === 'quit' ? '正在退出' : '已排队');
+    }).catch(function (err) {
+      if (err && err.name === 'AbortError') {
+        setFeedback('指令请求超时，还没收到服务端确认。请先看设备提示，确认没有排队后再重试。', 'error', '未确认');
+      } else if (err && err.name === 'ActionError') {
+        setFeedback(err.message, 'error', '未发送');
+      } else {
+        setFeedback('无法连接预览服务，指令未发送。请检查 SSH 隧道后重试。', 'error', '未发送');
+      }
+    }).then(function () {
+      clearTimeout(timer);
+      submitting = false;
+      render();
+      var active = document.activeElement;
+      if (ok && (!active || active === document.body || active.disabled || !document.body.contains(active) || el.confirmDialog.contains(active))) {
+        try { el.feedback.focus({ preventScroll: true }); }
+        catch (err) { el.feedback.focus(); }
+      }
+    });
+  }
+
+  el.btnSave.addEventListener('click', function () { submitAction('save'); });
+  el.btnHoldout.addEventListener('click', function () { submitAction('holdout'); });
+  el.btnSolve.addEventListener('click', function () { openConfirm('solve'); });
+  el.btnQuit.addEventListener('click', function () { openConfirm('quit'); });
+
+  // ── 键盘快捷键：S 采集拟合 / T 计算候选 / Q 退出 ──
+  document.addEventListener('keydown', function (e) {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.isComposing) return;
+    if (el.confirmDialog.open) return;
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    var key = typeof e.key === 'string' ? e.key.toLowerCase() : '';
+    if (key === 's') {
+      e.preventDefault();
+      submitAction('save');
+    } else if (key === 't') {
+      e.preventDefault();
+      var lock = solveReason();
+      if (lock) setFeedback(lock, 'warn');
+      else openConfirm('solve');
+    } else if (key === 'q') {
+      e.preventDefault();
+      var qlock = quitReason();
+      if (qlock) setFeedback(qlock, 'warn');
+      else openConfirm('quit');
+    }
+  });
+
+  // ── 状态轮询 ─────────────────────────────
+  function applyStatus(data) {
+    status = data;
+    everConnected = true;
+    failCount = 0;
+    linkUp = true;
+    lastUpdateAt = new Date();
+    if (pendingHint && pollStartedAt >= hintSetAt) pendingHint = false;
+    syncFrame();
+    render();
+  }
+
+  function onPollFail() {
+    failCount++;
+    var threshold = everConnected ? 2 : 1;
+    if (linkUp && failCount >= threshold) {
+      linkUp = false;
+      failCount = threshold;
+      invalidateFrameRequest();
+      render();
+    }
+  }
+
+  function pollStatus() {
+    if (pollInFlight) return;
+    pollInFlight = true;
+    clearTimeout(pollTimer);
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, STATUS_TIMEOUT_MS);
+    pollStartedAt = Date.now();
+    fetch('/status', {
+      cache: 'no-store',
+      headers: { 'Accept': 'application/json' },
+      signal: ctrl.signal
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }).then(function (data) {
+      clearTimeout(timer);
+      if (!asObject(data)) throw new Error('bad status');
+      applyStatus(data);
+    }).catch(function () {
+      clearTimeout(timer);
+      onPollFail();
+    }).then(function () {
+      pollInFlight = false;
+      pollTimer = setTimeout(pollStatus, POLL_MS);
+    });
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && !pollInFlight) {
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(pollStatus, 0);
+    }
+  });
+
+  // ── 启动 ─────────────────────────────────
+  setFeedback('S 采集拟合；T 计算、Q 退出前都会确认。', 'info', '快捷键');
+  render();
+  pollStatus();
+})();
+</script>
+</body>
+</html>

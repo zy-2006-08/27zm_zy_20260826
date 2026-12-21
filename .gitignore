@@ -26,6 +26,7 @@ logs/
 # runtime by calibration/capture.cpp and read back by calibrate_input.
 # Deliberately NOT tracked; each robot re-shoots its own calibration set.
 assets/img_with_q/
+assets/preview/
 
 # The calibration tool rewrites configs/calibration.yaml in place and leaves
 # the previous version behind as a .bak sibling file.

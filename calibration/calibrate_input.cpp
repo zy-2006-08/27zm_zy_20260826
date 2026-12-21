@@ -7,14 +7,20 @@
 #include <cfloat>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <optional>
 #include <opencv2/core/eigen.hpp>
 #include <opencv2/opencv.hpp>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -734,10 +740,64 @@ namespace
     cv::destroyWindow(kWindowName);
   }
 
+  // 先换图再发布帧号，浏览器不能读到写了一半的 JPEG/JSON。
+  void publish_preview(const fs::path & dir, const cv::Mat & view, const nlohmann::json & status)
+  {
+    if (!cv::imwrite((dir / "next.jpg").string(), view, {cv::IMWRITE_JPEG_QUALITY, 82}))
+      throw std::runtime_error("写预览图失败");
+    fs::rename(dir / "next.jpg", dir / "preview.jpg");
+    std::ofstream out;
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out.open(dir / "next.json");
+    out << status.dump();
+    out.close();
+    fs::rename(dir / "next.json", dir / "status.json");
+  }
+
+#include "PreviewValidation.hpp"
+#include "PreviewCapture.hpp"
+
 }  // namespace
 
 int main(int argc, char * argv[])
 {
+  if (argc > 1 && std::string(argv[1]) == "--preview-worker")
+  {
+    try
+    {
+      if (argc != 4) throw std::runtime_error("请通过 calibration/preview.py 启动");
+      const std::string mode = argv[2];
+      const auto dir = fs::absolute(argv[3]);
+      if (mode != "demo" && mode != "camera" && mode != "handeye")
+        throw std::runtime_error("未知预览模式");
+      const auto path = (dir.parent_path() / "input.yaml").string();
+      const auto config = load_config(path);
+      if (config.pattern_cols < 3 || config.pattern_cols > 64 || config.pattern_rows < 3 ||
+          config.pattern_rows > 64 || !std::isfinite(config.square_size_mm) || !config.R_gimbal2imubody.isUnitary(1e-6) ||
+          !(config.R_gimbal2imubody.determinant() > 0))
+        throw std::runtime_error("请检查棋盘格参数和 IMU 安装矩阵");
+      if (mode == "handeye")
+      {
+        const auto yaml = tools::load(path);
+        bool used[4]{};
+        for (const auto key : {"gimbal_y1", "gimbal_p2", "gimbal_r3"})
+        {
+          const int axis = tools::read<int>(yaml, key);
+          if (axis < -3 || axis > 3 || axis == 0 || used[std::abs(axis)])
+            throw std::runtime_error("云台轴映射必须分别使用 1、2、3，可带负号");
+          used[std::abs(axis)] = true;
+        }
+      }
+      if (!fs::create_directory(dir)) throw std::runtime_error("不允许复用旧的采集目录");
+      preview_capture(path, dir, mode == "demo", mode == "camera");
+      return 0;
+    }
+    catch (const std::exception & e)
+    {
+      std::cerr << "预览失败: " << e.what() << '\n';
+      return 1;
+    }
+  }
   cv::CommandLineParser cli(argc, argv, keys);
   if (cli.has("help"))
   {

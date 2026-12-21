@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <opencv2/opencv.hpp>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -15,7 +16,8 @@ namespace io
   class HikRobot : public CameraBase
   {
     public:
-    HikRobot(std::string sn, double exposure_us, double gain, const std::string & vid_pid, bool flip, bool mirror);
+    HikRobot(std::string sn, double exposure_us, double gain, const std::string & vid_pid, bool flip, bool mirror,
+             std::optional<double> camera_fps = std::nullopt);
     ~HikRobot() override;
     void clear_camera_frame_buffer() override { MV_CC_ClearImageBuffer(handle_); }
 
@@ -24,6 +26,7 @@ namespace io
     double gain_;
     bool flip_ = false;    // 垂直翻转
     bool mirror_ = false;  // 水平镜像
+    std::optional<double> camera_fps_;
 
     std::thread daemon_thread_;
     std::atomic<bool> daemon_quit_;
@@ -40,6 +43,7 @@ namespace io
 
     void set_float_value(const std::string & name, double value);
     void set_enum_value(const std::string & name, unsigned int value);
+    void apply_frame_rate();
 
     void set_vid_pid(const std::string & vid_pid);
     void reset_usb() const;

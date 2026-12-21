@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RoboMaster 模拟视觉回放</title>
+<style>
+:root{--ink:#1c2a23;--muted:#5f6a62;--paper:#efe9dd;--card:#fffdf8;--soft:#f5f0e5;--line:#d8d0c1;--accent:#d54b32;--field:#0c1a16;--truth:#f4c95d;--obs:#73d8ff;--est:#8ef0b6;--aim:#ff7e9d;--serif:"Songti SC","STSong","Noto Serif SC",Georgia,serif;--sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;--mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace} *{box-sizing:border-box} html{scroll-behavior:smooth}
+body{margin:0;color:var(--ink);font:14px/1.55 var(--sans);background:radial-gradient(1000px 500px at 88% -10%,rgba(213,75,50,.11),transparent 62%),radial-gradient(850px 500px at -5% 22%,rgba(27,92,70,.12),transparent 60%),var(--paper);-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.55;background-image:linear-gradient(rgba(28,42,35,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(28,42,35,.05) 1px,transparent 1px);background-size:34px 34px;-webkit-mask-image:linear-gradient(#000,transparent 68%);mask-image:linear-gradient(#000,transparent 68%)} [hidden]{display:none!important} .wrap{width:min(1240px,100%);margin:0 auto;padding:0 28px;position:relative;z-index:1}
+.topbar{position:relative;z-index:1;border-bottom:1px solid rgba(28,42,35,.14);background:rgba(239,233,221,.72);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)} .topbar .wrap{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:13px;padding-bottom:13px} .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:13px;letter-spacing:.06em;line-height:1.3}
+.brand .mark{display:grid;place-items:center;width:32px;height:32px;flex:0 0 auto;border-radius:8px;background:var(--accent);color:#fff9ef;font:900 13px/1 var(--serif);letter-spacing:.02em;box-shadow:2px 2px 0 #1c2a23} .brand small{display:block;margin-top:3px;font:500 9.5px/1.2 var(--mono);letter-spacing:.09em;color:var(--muted)} .topmeta{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap}
+.tag{display:inline-block;font:600 10.5px/1 var(--sans);letter-spacing:.04em;padding:6px 9px;border-radius:999px;border:1px solid var(--line);background:rgba(255,253,248,.72);color:#465149;white-space:nowrap} .tag.sim{background:#f9e3dc;border-color:#e9bdb1;color:#96351f} .tag.mono{font-family:var(--mono);letter-spacing:0;max-width:230px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.hero{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(290px,.85fr);gap:40px;align-items:end;padding:31px 0 22px} .eyebrow,.kicker{font:700 10.5px/1.2 var(--mono);letter-spacing:.15em;color:var(--accent);text-transform:uppercase}.kicker{font-size:10px} h1{font:900 clamp(34px,4.4vw,52px)/1.06 var(--serif);letter-spacing:-.025em;margin:10px 0 0}
+h1 em{font-style:normal;color:var(--accent);white-space:nowrap;background:linear-gradient(transparent 68%,rgba(213,75,50,.18) 68%,rgba(213,75,50,.18) 92%,transparent 92%)} .lede{max-width:640px;margin:14px 0 0;color:#49554d;font-size:14.5px;line-height:1.7} .notice{background:rgba(255,253,248,.74);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:4px 12px 12px 4px;padding:13px 15px;box-shadow:0 10px 28px rgba(34,43,33,.05)}
+.notice b{display:block;margin-bottom:6px;font-size:12px;letter-spacing:.06em;color:var(--accent)} .notice p{margin:0 0 6px;font-size:12px;line-height:1.65;color:#3e4a43}.notice p:last-child{margin:0}.notice strong{color:var(--ink)} .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px} .stat{min-width:0;background:rgba(255,253,248,.82);border:1px solid var(--line);border-radius:13px;padding:12px 14px;box-shadow:0 8px 24px rgba(34,43,33,.04)}
+.stat .k{font-size:10.5px;letter-spacing:.08em;color:var(--muted);font-weight:600} .stat .v{display:flex;align-items:baseline;gap:5px;margin:4px 0 2px;font:700 25px/1.15 var(--mono);letter-spacing:-.03em} .stat .v small{font:500 10.5px/1.2 var(--sans);color:var(--muted);letter-spacing:0} .stat .s{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.workspace{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(320px,.9fr);gap:16px;align-items:start} .side{display:grid;gap:16px;min-width:0} .card{min-width:0;background:var(--card);border:1px solid rgba(28,42,35,.16);border-radius:16px;padding:16px 18px;box-shadow:0 14px 36px rgba(34,43,33,.07),inset 0 1px 0 #fff} .card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:11px}
+h2{font:700 21px/1.2 var(--serif);margin:3px 0 0;letter-spacing:-.01em} .chip{display:inline-flex;align-items:center;gap:5px;font:600 10.5px/1 var(--mono);padding:6px 8px;border:1px solid var(--line);border-radius:999px;color:#4c5850;background:var(--soft);white-space:nowrap} .field{position:relative;border-radius:12px;overflow:hidden;background:var(--field);border:1px solid #08120f;box-shadow:0 16px 32px rgba(9,22,18,.18)}
+#field{display:block;width:100%;height:auto;aspect-ratio:4/3;background:var(--field)} .hud{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:10px 11px;pointer-events:none} .hud-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hud-tag,.hud-chip{color:rgba(238,242,232,.88);background:rgba(7,17,14,.76);border:1px solid rgba(232,238,226,.16);border-radius:6px;white-space:nowrap;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)} .hud-tag{font:600 10px/1 var(--sans);letter-spacing:.04em;padding:6px 8px}.hud-tag.mono{font-family:var(--mono);letter-spacing:0} .hud-chips{display:flex;flex-wrap:wrap;gap:5px}.hud-chip{display:inline-flex;align-items:center;gap:5px;font:500 10px/1 var(--sans);padding:5px 7px}
+.hud-chip b{font-weight:700;color:rgba(238,242,232,.42)}.hud-chip b.on{color:#fff} .hud-chip b.on.truth{color:#f8dc90}.hud-chip b.on.obs{color:#bdefff}.hud-chip b.on.est{color:#a9f2c6}.hud-chip b.on.aim{color:#ffb2c4} .mark{display:inline-block;width:9px;height:9px;flex:0 0 9px} .mark.truth{border-radius:50%;background:var(--truth);box-shadow:0 0 0 2px rgba(244,201,93,.28)}.mark.obs{border:2px solid var(--obs);border-radius:2px}
+.mark.est{width:8px;height:8px;background:var(--est);border-radius:1px;transform:rotate(45deg)}.mark.aim{border:2px solid var(--aim);border-radius:50%} .controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:11px}
+.btn{appearance:none;-webkit-appearance:none;display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--soft);color:var(--ink);font:600 12.5px/1 var(--sans);cursor:pointer;transition:transform .15s,background .15s,border-color .15s} .btn:hover{border-color:#b9ad99;background:#f0e9da;transform:translateY(-1px)}.btn:active{transform:translateY(0)}
+.btn.primary{background:var(--ink);border-color:var(--ink);color:#fbf7ee;box-shadow:0 4px 10px rgba(28,42,35,.18)}.btn.primary:hover{background:#2b3d33;border-color:#2b3d33} .btn svg{width:12px;height:12px;fill:currentColor;flex:0 0 auto}.btn:disabled{opacity:.42;cursor:not-allowed;transform:none} .btn:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.scrub{flex:1 1 180px;display:flex;align-items:center;gap:9px;min-width:150px}.scrub input{flex:1;min-width:56px;width:100%} .readout{display:flex;flex-direction:column;align-items:flex-end;gap:4px;line-height:1;white-space:nowrap}.readout b{font:700 12.5px/1 var(--mono);color:var(--ink)}.readout span{font:500 10px/1 var(--mono);color:var(--muted)} .pick{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.jumps{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:9px}.jumps:empty{display:none}.jumps::before{content:"关键帧";font:600 10.5px/1 var(--sans);letter-spacing:.04em;color:var(--muted);margin-right:2px}.jump{appearance:none;-webkit-appearance:none;display:inline-flex;align-items:baseline;gap:5px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:rgba(255,253,248,.6);color:#435048;font:600 11px/1 var(--sans);cursor:pointer;transition:border-color .15s,background .15s,transform .15s}.jump b{font:700 11px/1 var(--mono);color:var(--accent)}.jump:hover{border-color:#b9ad99;background:var(--soft);transform:translateY(-1px)}.jump:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.jump[aria-current="true"]{background:var(--ink);border-color:var(--ink);color:#fbf7ee}.jump[aria-current="true"] b{color:var(--truth)}
+.sel{position:relative;display:inline-flex}.sel::after{content:"";position:absolute;right:11px;top:50%;width:6px;height:6px;border-right:1.5px solid #5d675f;border-bottom:1.5px solid #5d675f;transform:translateY(-70%) rotate(45deg);pointer-events:none} select{appearance:none;-webkit-appearance:none;height:34px;max-width:210px;border:1px solid var(--line);border-radius:9px;background:var(--soft);padding:0 27px 0 10px;color:var(--ink);font:600 12px/1 var(--sans);cursor:pointer}
+input[type=range]{-webkit-appearance:none;appearance:none;height:24px;background:transparent;cursor:pointer} input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:99px;background:linear-gradient(90deg,var(--accent) var(--p,0%),#dcd4c5 var(--p,0%))} input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:15px;height:15px;margin-top:-5.5px;border-radius:50%;background:var(--card);border:3px solid var(--accent);box-shadow:0 1px 5px rgba(28,42,35,.25)}
+input[type=range]::-moz-range-track{height:4px;border-radius:99px;background:#dcd4c5}input[type=range]::-moz-range-progress{height:4px;border-radius:99px;background:var(--accent)} input[type=range]::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:var(--card);border:3px solid var(--accent)}input[type=range]:disabled{opacity:.5;cursor:not-allowed} .legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:12px}
+.leg{display:grid;grid-template-columns:11px minmax(0,1fr);column-gap:8px;align-items:center;background:var(--soft);border:1px solid #e7e0d3;border-radius:9px;padding:7px 9px} .leg .mark{grid-row:1/3;align-self:start;margin-top:3px}.leg b{font-size:11.5px;line-height:1.3}.leg span{font-size:10.5px;line-height:1.45;color:var(--muted)} .micro{font-size:10.5px;line-height:1.65;color:var(--muted);margin:9px 0 0}
+.frame-sub{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:5px 0 0;font-size:11px;color:var(--muted)}.frame-sub b{color:#4b574f}.frame-sub .sep{opacity:.45} .state{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;border:1px solid transparent;border-radius:999px;padding:5px 8px;font:700 11px/1 var(--sans);white-space:nowrap} .state::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.state.tracking{background:#e1f0e8;color:#195b45;border-color:#b8d8c6}.state.detecting{background:#e2eef6;color:#225c7b;border-color:#bad5e6} .state.temp_lost{background:#f7ecd4;color:#7d5310;border-color:#e5cb98}.state.lost{background:#f3e4df;color:#8d3526;border-color:#e1bdb3}.state.other{background:#ece8df;color:#576159;border-color:#d7d0c3}
+.reason{min-height:36px;margin:9px 0 4px;padding:8px 10px;background:var(--soft);border-left:3px solid #d9b38c;border-radius:0 7px 7px 0;font-size:12px;line-height:1.6;color:#435048;overflow-wrap:anywhere} .steps{list-style:none;margin:8px 0 0;padding:0}.steps li{display:grid;grid-template-columns:14px minmax(0,1fr);gap:7px;padding:8px 0;border-top:1px dashed #e1d9cb}.steps li:first-child{border-top:0}
+.dot{width:8px;height:8px;margin-top:5px;border-radius:50%;background:#bab3a6;box-shadow:0 0 0 3px rgba(186,179,166,.18)} .dot.ok{background:#1e8161;box-shadow:0 0 0 3px rgba(30,129,97,.14)}.dot.warn{background:#c18420;box-shadow:0 0 0 3px rgba(193,132,32,.15)} .dot.bad{background:#c44931;box-shadow:0 0 0 3px rgba(196,73,49,.14)}.dot.info{background:#2180a2;box-shadow:0 0 0 3px rgba(33,128,162,.14)}
+.step-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.step-h b{font-size:12px;font-weight:700}.step-s{font:600 10.5px/1.2 var(--sans);color:#3f4c44;white-space:nowrap} .steps p{margin:2px 0 0;font-size:11px;line-height:1.55;color:var(--muted);overflow-wrap:anywhere} code{font:500 10.5px/1.4 var(--mono);background:#f1ebdf;border:1px solid #e2d9c8;border-radius:4px;padding:1px 4px;color:#4f574f}
+.model{margin-top:9px;padding:10px 11px;border:1px dashed #d7c49d;border-radius:10px;background:#fbf4e2} .model-h{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;font-weight:700;letter-spacing:.02em}.model-h code{background:#f5ead0;border-color:#e7d5ae} .mini{font:500 10px/1 var(--sans);color:#7c6333;background:#f3e5c6;border:1px solid #e4d0a3;border-radius:999px;padding:4px 6px;white-space:nowrap}
+.model-v{display:flex;align-items:baseline;gap:5px;margin:3px 0 1px;font:700 22px/1.1 var(--mono)}.model-v small{font:500 10.5px/1.2 var(--sans);color:#7a6a4a} .model p{margin:3px 0 0;font-size:10.5px;line-height:1.6;color:#786b52} .chart-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:5px}
+.chart-legend{display:flex;gap:12px;flex-wrap:wrap;margin:2px 0;font:600 10.5px/1.4 var(--sans);color:#4b574f}.chart-legend i{display:inline-block;width:12px;height:3px;margin-right:4px;border-radius:2px;vertical-align:middle} .lg-yaw{background:#c75a2c}.lg-pitch{background:#2c7a70}#chart{display:block;width:100%;height:146px;cursor:pointer;touch-action:pan-y} .lower{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);gap:16px;margin-top:16px;align-items:start}
+.checks{list-style:none;margin:0;padding:0;max-height:320px;overflow:auto}.checks li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px;align-items:start;padding:9px 0;border-top:1px dashed #e1d9cb}.checks li:first-child{border-top:0;padding-top:2px} .badge{display:inline-block;margin-top:1px;padding:5px 7px;border:1px solid transparent;border-radius:6px;font:700 10.5px/1 var(--sans);white-space:nowrap}
+.badge.ok{background:#e1f0e8;color:#195b45;border-color:#b8d8c6}.badge.warn{background:#f7ecd4;color:#7d5310;border-color:#e5cb98}.badge.bad{background:#f3e4df;color:#8d3526;border-color:#e1bdb3}.badge.info{background:#e2eef6;color:#225c7b;border-color:#bad5e6}.badge.off,.badge.other{background:#ece8df;color:#576159;border-color:#d7d0c3}
+.checks b{display:block;font-size:12.5px;line-height:1.45;overflow-wrap:anywhere}.checks p{margin:3px 0 0;font-size:11.5px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}.checks .none{display:block;padding:6px 0;font-size:12px;color:var(--muted);border:0}
+.notes-list{list-style:none;margin:10px 0 0;padding:0;counter-reset:n}.notes-list li{counter-increment:n;display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;padding:9px 0;border-top:1px dashed #e1d9cb;font-size:11.5px;line-height:1.65;color:#4b574f} .notes-list li:first-child{border-top:0;padding-top:2px}.notes-list li::before{content:counter(n,decimal-leading-zero);font:700 10px/1.9 var(--mono);color:var(--accent)}.notes-list li>span{min-width:0}.notes-list b{color:var(--ink);font-weight:700}
+.foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:20px 0 30px;font:500 10.5px/1.6 var(--sans);color:#687169;letter-spacing:.02em} .empty{position:relative;z-index:1;display:grid;place-items:center;min-height:100vh;padding:30px 18px} .empty-card{position:relative;overflow:hidden;width:min(760px,100%);padding:32px 36px 28px;background:var(--card);border:1px solid rgba(28,42,35,.16);border-radius:22px;box-shadow:0 26px 70px rgba(35,35,25,.12)}
+.empty-card::after{content:"";position:absolute;right:-70px;top:-70px;width:240px;height:240px;border-radius:50%;background:radial-gradient(circle,rgba(213,75,50,.16),transparent 68%);pointer-events:none} .empty-card .brand{margin-bottom:25px}.empty-card h1{font-size:clamp(31px,5vw,46px);margin:10px 0 12px}.empty-card>p{max-width:600px;margin:0;font-size:13.5px;line-height:1.75;color:#4a564e}
+.how{list-style:none;margin:22px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.how li{background:var(--soft);border:1px solid #e6dfd2;border-radius:11px;padding:12px 13px} .how b{display:flex;align-items:center;gap:7px;font-size:12.5px}.how b i{font:700 10px/1 var(--mono);font-style:normal;color:#fff;background:var(--ink);border-radius:5px;padding:3px 5px}.how span{display:block;margin-top:5px;font-size:11.5px;line-height:1.65;color:var(--muted)}
+.empty-note{margin-top:16px;padding:10px 12px;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;background:rgba(213,75,50,.06);font-size:11.5px;line-height:1.65;color:#4c564e}.empty-foot{margin:14px 0 0;font-size:10.5px;color:#6f7770} @media (max-width:1000px){.hero{grid-template-columns:1fr;gap:20px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.workspace{grid-template-columns:1fr}.side{grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);align-items:start}.lower{grid-template-columns:1fr}}
+@media (max-width:760px){.wrap{padding:0 16px}.hero{padding:24px 0 18px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.side{grid-template-columns:1fr}.card{padding:14px;border-radius:14px}.chart-head{flex-wrap:wrap}.tag.mono{max-width:180px}.checks{max-height:none}}
+@media (max-width:520px){.brand{flex:1 1 100%;white-space:nowrap}.brand small{display:none}.topbar .wrap{align-items:center;flex-wrap:wrap;gap:8px}.topmeta{justify-content:flex-start;width:100%}.legend{grid-template-columns:1fr}.hud{padding:8px}.hud-tag{font-size:9px;padding:5px 6px}.hud-chip{font-size:9px;padding:4px 5px}.controls .pick.stage{flex:1 1 100%}.controls .pick.stage .sel{flex:1}.controls .pick.stage select{max-width:none;width:100%}.controls .scrub{flex:1 1 100%}.empty-card{padding:24px 18px}.how{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div id="empty" class="empty">
+  <div class="empty-card">
+    <div class="brand"><span class="mark">RM</span><span>视觉链路 · 模拟复盘<small>VISION REPLAY / OFFLINE</small></span></div><div class="eyebrow">离线回放模板</div>
+    <h1 id="emptyTitle">等待一份回放数据。</h1><p id="emptyLead">这是一个单文件离线模板。把模板里的报告占位符替换成导出的 JSON 对象，再用浏览器打开，就能逐帧查看合成视场、链路读数、角度曲线与检查项。</p>
+    <ol class="how">
+      <li><b><i>01</i>替换数据</b><span>在 <code>const report = …;</code> 这一行，把占位符换成完整的 JSON 对象（包含 commit、width、height、fps、checks、frames）。</span></li><li><b><i>02</i>直接打开</b><span>双击这个 HTML 文件即可，不需要联网、服务器或额外依赖。</span></li>
+    </ol>
+    <div class="empty-note">数据准备好之前，本页只显示这段说明，不会请求网络或显示报错页。准备好后，这里会变成合成视场、状态读数、角度曲线和检查结果。</div>
+    <p class="empty-foot">离线单文件 · 无外部资源 · 仅用于展示模拟视觉链路</p><noscript><p class="empty-foot">需要启用 JavaScript 才能回放。</p></noscript>
+  </div>
+</div>
+<div id="app" hidden>
+  <header class="topbar"><div class="wrap">
+    <div class="brand"><span class="mark">RM</span><span>视觉链路 · 模拟复盘<small>VISION REPLAY / OFFLINE</small></span></div>
+    <div class="topmeta"><span class="tag sim">离线模拟</span><span class="tag" id="metaTag">—</span><span class="tag mono" id="commitTag">提交 —</span></div></div></header>
+  <main class="wrap">
+    <section class="hero">
+      <div><div class="eyebrow">HOBBY ROBOMASTER · SIMULATED VISION</div><h1>把视觉链路，<em>摊开</em>来看。</h1><p class="lede">用一份离线报告回看模拟视觉流程：从注入的合成角点，到状态估计，再到规划调试点，每一帧都摊在同一张视场里。</p></div>
+      <div class="notice"><b>先说清楚</b><p>画面是本页绘制的合成视场，真值角点由测试程序注入，<strong>不是摄像头图像</strong>。本页不连接真实设备、不控制任何机构，也不涉及发射；不给出精度或性能结论。</p><p><code>model</code> 只来自另行选出的风格化模拟图，是实际模型计数，与当前注入角点无关。</p></div>
+    </section>
+    <section class="stats" aria-label="报告摘要">
+      <div class="stat"><div class="k">回放帧数</div><div class="v"><span id="stFrames">—</span><small>帧</small></div><div class="s" id="stFramesS">—</div></div>
+      <div class="stat"><div class="k">观测注入</div><div class="v"><span id="stSeen">—</span></div><div class="s" id="stSeenS">seen 为真的帧</div></div>
+      <div class="stat"><div class="k">跟踪状态</div><div class="v"><span id="stTrack">—</span><small>帧跟踪中</small></div><div class="s" id="stTrackS">—</div></div>
+      <div class="stat"><div class="k">报告自带检查</div><div class="v"><span id="stCheck">—</span><small>项</small></div><div class="s" id="stCheckS">—</div></div>
+    </section>
+    <div class="workspace">
+      <section class="card" aria-labelledby="fieldTitle">
+        <div class="card-head"><div><div class="kicker">01 / 合成视场</div><h2 id="fieldTitle">相机视场（合成）</h2></div><span class="chip" id="framePos">回放 —</span></div>
+        <div class="field"><canvas id="field" role="img" aria-label="合成相机视场">需要支持 Canvas 的浏览器。</canvas>
+          <div class="hud" aria-hidden="true">
+            <div class="hud-row"><span class="hud-tag">合成视场 · 非实拍</span><span class="hud-tag mono" id="hudMeta">—</span></div><div class="hud-chips"><span class="hud-chip"><i class="mark truth"></i>真值 <b id="hudTruth">无</b></span><span class="hud-chip"><i class="mark obs"></i>观测 <b id="hudSeen">未注入</b></span><span class="hud-chip"><i class="mark est"></i>估计 <b id="hudTrack">无</b></span><span class="hud-chip"><i class="mark aim"></i>瞄准 <b id="hudAim">无</b></span></div>
+          </div></div>
+        <div class="controls">
+          <button class="btn primary" id="play" type="button" aria-label="播放回放"><svg viewBox="0 0 16 16" aria-hidden="true"><path id="playIcon" d="M4 2.5v11l9-5.5z"/></svg><span id="playTxt">播放</span></button><button class="btn" id="restart" type="button" aria-label="从头播放" title="回到开头并播放">↺ 重来</button>
+          <label class="pick speed"><span>速度</span><span class="sel"><select id="speedSel" aria-label="播放速度" title="默认按报告 fps 实时回放，可切换慢放"><option value="1">实时 1×</option><option value="0.25">慢放 0.25×</option></select></span></label>
+          <div class="scrub"><input id="scrub" type="range" min="0" max="0" step="1" value="0" aria-label="回放进度"><div class="readout"><b id="simTime" title="模拟时间 = 帧号 i / fps">模拟 —</b><span id="counter">帧 —</span></div></div>
+          <label class="pick stage"><span>环节</span><span class="sel"><select id="stageSel" aria-label="筛选环节"></select></span></label>
+        </div>
+        <div class="jumps" id="jumps" role="group" aria-label="关键帧跳转" title="点击后暂停并跳到对应时刻"></div>
+        <div class="legend">
+          <div class="leg"><i class="mark truth"></i><b>真值 truth</b><span>注入的靶标中心与四角，不是识别输出</span></div><div class="leg"><i class="mark obs"></i><b>观测 observation</b><span>seen 表示模拟检测是否注入；没有单独的观测坐标</span></div>
+          <div class="leg"><i class="mark est"></i><b>估计 estimate</b><span>tracked，跟踪器给出的装甲板中心</span></div><div class="leg"><i class="mark aim"></i><b>瞄准 aim</b><span>aim，规划器调试点，不是控制指令</span></div>
+        </div>
+        <p class="micro">视场、网格与机器人靶标均由本页矢量绘制，不是实拍图像。半透明机器人轮廓只用于定位示意，不包含真实执行机构或武器。</p>
+      </section>
+      <div class="side">
+        <section class="card" aria-labelledby="frameTitle">
+          <div class="card-head"><div><div class="kicker">02 / 当前帧</div><h2 id="frameTitle">第 — 帧</h2><div class="frame-sub"><span>环节：<b id="frameStage">—</b></span><span class="sep">/</span><span>原因与链路读数</span></div></div><span class="state other" id="frameState">未标状态</span></div>
+          <p class="reason" id="reason">—</p>
+          <ol class="steps" id="steps" aria-label="本帧链路步骤"></ol>
+          <div class="model">
+            <div class="model-h"><span>实际模型计数 <code>model</code></span><span class="mini">独立统计</span></div><div class="model-v"><span id="modelVal">—</span><small id="modelUnit">本帧未选模拟图</small></div>
+            <p>只统计另行选出的风格化模拟图片，是模型实际跑图得到的计数；仅在该帧有值，与注入角点、实时检测和性能无关。</p>
+          </div>
+        </section>
+        <section class="card" aria-labelledby="chartTitle">
+          <div class="chart-head"><div><div class="kicker">03 / 曲线</div><h2 id="chartTitle">规划调试角</h2></div><span class="chip" id="angleNow">yaw — · pitch —</span></div>
+          <div class="chart-legend"><span><i class="lg-yaw"></i>偏航 yaw (°)</span><span><i class="lg-pitch"></i>俯仰 pitch (°)</span></div>
+          <canvas id="chart" role="img" aria-label="规划调试角折线图">需要支持 Canvas 的浏览器。</canvas>
+          <p class="micro">仅回放规划器调试角；空值处断开，点击图表可跳到对应帧，不代表真实控制指令。</p>
+        </section>
+      </div>
+    </div>
+    <div class="lower">
+      <section class="card" aria-labelledby="checksTitle">
+        <div class="card-head"><div><div class="kicker">04 / 报告</div><h2 id="checksTitle">自带检查</h2></div><span class="chip" id="checkSum">—</span></div>
+        <ul class="checks" id="checks" aria-label="报告自带检查项"></ul>
+        <p class="micro">「观察」只作说明，不是失败；只有「异常」才需处理。以上检查只对应这次模拟回放，不代表精度或性能结论。</p>
+      </section>
+      <section class="card" aria-labelledby="notesTitle">
+        <div class="card-head"><div><div class="kicker">口径 / 说明</div><h2 id="notesTitle">读这张图时</h2></div></div>
+        <ul class="notes-list">
+          <li><span><b>不是实拍。</b>网格、视场和机器人靶标都是本页绘制的示意；真值角点与中心由测试程序注入。</span></li>
+          <li><span><b>不连设备。</b>不接相机、开发板或任何执行机构，不控制云台，也不涉及发射，不下发任何指令。</span></li>
+          <li><span><b>不作精度或性能结论。</b><code>error_mm</code> 只是当前注入样本的 PnP 解算差；<code>fps</code> 是报告标注，回放默认按它实时推进，可切慢放，本页不测速。</span></li>
+          <li><span><b>模型数单独统计。</b><code>model</code> 是实际模型在另行选出的风格化模拟图上的计数；只在这些帧显示，不代表实时识别数量。</span></li>
+        </ul>
+      </section>
+    </div>
+    <footer class="foot"><span>离线单文件 · 无外部资源 · 数据只在当前浏览器内渲染</span><span>RoboMaster 模拟视觉链路回放</span></footer>
+  </main>
+</div>
+<script>globalThis['__'+'REPORT'+'__']=null;</script>
+<script>
+"use strict";
+const report = __REPORT__;
+const $ = id => document.getElementById(id);
+const STATES = {lost:['丢失','lost'],detecting:['检测中','detecting'],tracking:['跟踪中','tracking'],temp_lost:['暂失','temp_lost']};
+const CHECKS = {pass:['通过','ok'],ok:['通过','ok'],'通过':['通过','ok'],observe:['观察','info'],observation:['观察','info'],'观察':['观察','info'],warn:['注意','warn'],warning:['注意','warn'],'注意':['注意','warn'],fail:['未通过','bad'],failed:['未通过','bad'],'未通过':['未通过','bad'],error:['异常','bad'],'异常':['异常','bad'],skip:['跳过','off'],skipped:['跳过','off'],'跳过':['跳过','off']};
+const COLOR = {bg:'#0c1a16',grid:'rgba(235,242,229,.085)',axis:'rgba(235,242,229,.17)',truth:'#f4c95d',est:'#8ef0b6',aim:'#ff7e9d'};
+const SANS = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif', MONO = 'ui-monospace,"SF Mono",Menlo,Consolas,monospace', CD = {l:38,r:8,t:8,b:18};
+const num = v => typeof v === 'number' && Number.isFinite(v) ? v : null;
+const fmt = (v,d=1) => { const n = num(v); return n === null ? '—' : n.toFixed(d); };
+const deg = v => num(v) === null ? '—' : fmt(v,1) + '°';
+const point = v => Array.isArray(v) && v.length >= 2 && num(v[0]) !== null && num(v[1]) !== null ? [v[0],v[1]] : null;
+const vec3 = v => Array.isArray(v) && v.length >= 3 && num(v[0]) !== null && num(v[1]) !== null && num(v[2]) !== null ? [v[0],v[1],v[2]] : null;
+const cornersOf = v => Array.isArray(v) ? v.map(point).filter(Boolean) : [];
+const stName = v => typeof v === 'string' && v.trim() ? v.trim() : '未标环节';
+const stateInfo = v => STATES[v] || [typeof v === 'string' && v.trim() ? v.trim() : '未标状态','other'];
+const checkInfo = v => { const k = typeof v === 'string' ? v.trim().toLowerCase() : ''; return CHECKS[k] || [typeof v === 'string' && v.trim() ? v.trim() : '未标明','other']; };
+const el = (tag,cls,text,...kids) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; if (kids.length) n.append(...kids); return n; };
+function box(g,x,y,w,h,r){ r = Math.max(0,Math.min(r,w/2,h/2)); g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+function showEmpty(kind){ $('app').hidden = true; $('empty').hidden = false; if (kind === 'empty') { $('emptyTitle').textContent = '这份报告还没有可回放的帧。'; $('emptyLead').textContent = '需要至少一帧包含链路读数的数据。请重新导出报告，再把模板里的占位符替换成 JSON 对象。'; } }
+const ready = report && typeof report === 'object' && Array.isArray(report.frames) && report.frames.some(f => f && typeof f === 'object'); if (!ready) showEmpty(report && typeof report === 'object' ? 'empty' : 'raw'); else boot();
+function boot(){
+  $('empty').hidden = true; $('app').hidden = false;
+  const all = report.frames.filter(f => f && typeof f === 'object');
+  const W = num(report.width) > 0 ? num(report.width) : 1440, H = num(report.height) > 0 ? num(report.height) : 1080;
+  const fps = num(report.fps) > 0 ? num(report.fps) : null, fmtSec = v => fps === null ? '—' : (Number(v) / fps).toFixed(2) + 's';
+  const commit = typeof report.commit === 'string' ? report.commit.trim() : '';
+  const canvas = $('field'), chart = $('chart'), stageSel = $('stageSel'), scrub = $('scrub'), playBtn = $('play'), speedSel = $('speedSel'), jumps = $('jumps');
+  canvas.style.aspectRatio = W + ' / ' + H; speedSel.value = '1';
+  $('commitTag').textContent = commit ? '提交 ' + (commit.length > 16 ? commit.slice(0,16) + '…' : commit) : '提交未标'; $('commitTag').title = commit;
+  $('metaTag').textContent = W + ' × ' + H + ' · ' + (fps ? '报告 ' + fps + ' fps' : 'fps 未标'); $('hudMeta').textContent = W + ' × ' + H + (fps ? ' · ' + fps + ' fps' : '');
+  let pool = all, pos = 0, playing = false, playRaf = 0, playStart = 0, playPos = 0, speed = 1;
+  const stageMap = new Map(), stages = [];
+  all.forEach(f => { const s = stName(f.stage); if (!stageMap.has(s)) { stageMap.set(s, stages.length); stages.push({name:s,count:0}); } stages[stageMap.get(s)].count++; });
+  stageSel.append(new Option('全部环节（' + all.length + ' 帧）','')); stages.forEach((s,i) => stageSel.append(new Option(s.name + '（' + s.count + ' 帧）', String(i))));
+  const seenCount = all.filter(f => f.seen === true).length, byState = {};
+  all.forEach(f => { const k = stateInfo(f.state)[1]; byState[k] = (byState[k] || 0) + 1; });
+  const breakdown = [['tracking','跟踪中'],['detecting','检测中'],['temp_lost','暂失'],['lost','丢失'],['other','其他']].filter(([k]) => byState[k]).map(([k,t]) => t + ' ' + byState[k]).join(' · ') || '无状态数据';
+  const checks = Array.isArray(report.checks) ? report.checks.filter(c => c && typeof c === 'object') : [];
+  const ck = {ok:0,info:0,warn:0,bad:0,off:0,other:0}; checks.forEach(c => { ck[checkInfo(c.status)[1]]++; });
+  $('stFrames').textContent = all.length; $('stFramesS').textContent = stages.length + ' 个环节';
+  $('stSeen').textContent = seenCount + '/' + all.length; $('stSeenS').textContent = 'seen 为真的帧';
+  $('stTrack').textContent = byState.tracking || 0; $('stTrackS').textContent = breakdown; $('stTrackS').title = breakdown; $('stCheck').textContent = checks.length;
+  const ckLine = checks.length ? [['bad','异常'],['ok','通过'],['info','观察'],['warn','注意'],['off','跳过'],['other','其他']].filter(([k]) => ck[k]).map(([k,t]) => t + ' ' + ck[k]).join(' · ') : '报告未附带检查项';
+  $('stCheckS').textContent = ckLine; $('stCheckS').title = ckLine; $('checkSum').textContent = ckLine;
+  const checkList = $('checks');
+  if (!checks.length) checkList.append(el('li','none','报告未附带检查项。'));
+  else checks.forEach(c => { const [lab,kind] = checkInfo(c.status); checkList.append(el('li','','', el('span','badge ' + kind, lab), el('div','','', el('b','', typeof c.name === 'string' && c.name.trim() ? c.name : '未命名检查'), el('p','', typeof c.detail === 'string' && c.detail.trim() ? c.detail : '无补充说明')))); });
+  const noOf = f => Number.isFinite(f.i) ? f.i : all.indexOf(f);
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  [[0,'确认期'],[140,'短遮挡'],[244,'超时'],[260,'重新确认']].forEach(([i,label]) => {
+    if (!all.some(f => f.i === i)) return; const b = el('button','jump','', el('b','',fmtSec(i)), ' ', el('span','',label)); b.type = 'button'; b.dataset.i = String(i); b.title = '暂停并跳到 ' + fmtSec(i) + ' ' + label; b.setAttribute('aria-label', b.title); b.addEventListener('click', () => jumpTo(i)); jumps.append(b);
+  });
+  function tick(now){ if (!playing) return; const step = Math.max(0,Math.floor((now - playStart) / (1000 / ((fps || 50) * speed)))), next = (playPos + step) % pool.length; if (next !== pos) { pos = next; render(); } playRaf = requestAnimationFrame(tick); }
+  function setPlaying(on){
+    const can = pool.length > 1; playing = !!on && can;
+    if (playRaf) { cancelAnimationFrame(playRaf); playRaf = 0; }
+    if (playing) { playStart = performance.now(); playPos = pos; playRaf = requestAnimationFrame(tick); }
+    playBtn.disabled = !can; $('playTxt').textContent = playing ? '暂停' : '播放'; $('playIcon').setAttribute('d', playing ? 'M4 3h3v10H4zM9 3h3v10H9z' : 'M4 2.5v11l9-5.5z');
+    playBtn.setAttribute('aria-label', playing ? '暂停回放' : '播放回放'); playBtn.setAttribute('aria-pressed', String(playing));
+  }
+  function applyStage(){
+    const k = stageSel.value; pool = k === '' ? all : all.filter(f => stName(f.stage) === stages[Number(k)].name); pos = 0;
+    const can = pool.length > 1; scrub.max = String(Math.max(0,pool.length - 1)); scrub.disabled = !can; setPlaying(playing); render();
+  }
+  function jumpTo(i){
+    const f = all.find(x => x.i === i); if (!f) return;
+    setPlaying(false);
+    if (!pool.includes(f)) { stageSel.value = ''; pool = all; const can = pool.length > 1; scrub.max = String(Math.max(0,pool.length - 1)); scrub.disabled = !can; playBtn.disabled = !can; }
+    pos = pool.indexOf(f); render();
+  }
+  function render(){
+    const f = pool[pos] || all[0]; if (!f) return;
+    const no = noOf(f), tr = point(f.truth), cs = cornersOf(f.corners), tk = point(f.tracked), am = point(f.aim), xyz = vec3(f.xyz);
+    const si = stateInfo(f.state), seen = f.seen === true;
+    $('frameTitle').textContent = '第 ' + no + ' 帧'; $('frameStage').textContent = stName(f.stage); $('framePos').textContent = '回放 ' + (pos + 1) + ' / ' + pool.length;
+    const sb = $('frameState'); sb.className = 'state ' + si[1]; sb.textContent = si[0];
+    $('reason').textContent = typeof f.reason === 'string' && f.reason.trim() ? f.reason.trim() : '未提供原因说明。';
+    const setHud = (id,on,txt,kind) => { const n = $(id); n.textContent = txt; n.className = on ? 'on ' + kind : ''; };
+    setHud('hudTruth', !!tr || cs.length > 0, (!!tr || cs.length > 0) ? '有' : '无', 'truth'); setHud('hudSeen', seen, seen ? '已注入' : '未注入', 'obs');
+    setHud('hudTrack', !!tk, tk ? '有' : '无', 'est'); setHud('hudAim', !!am, am ? '有' : '无', 'aim');
+    const hasSolve = !!tk || !!xyz || num(f.error_mm) !== null, hasPlan = num(f.yaw) !== null || num(f.pitch) !== null || !!am;
+    const solveBits = [];
+    if (tk) solveBits.push('估计中心 (' + Math.round(tk[0]) + ', ' + Math.round(tk[1]) + ') px');
+    if (num(f.error_mm) !== null) solveBits.push('与注入真值差 ' + fmt(f.error_mm,1) + ' mm');
+    if (xyz) solveBits.push('坐标 (' + fmt(xyz[0],2) + ', ' + fmt(xyz[1],2) + ', ' + fmt(xyz[2],2) + ') m');
+    const planBits = [];
+    if (num(f.yaw) !== null) planBits.push('yaw ' + deg(f.yaw));
+    if (num(f.pitch) !== null) planBits.push('pitch ' + deg(f.pitch));
+    if (am) planBits.push('调试点 (' + Math.round(am[0]) + ', ' + Math.round(am[1]) + ') px');
+    const rawState = typeof f.state === 'string' && f.state.trim() ? f.state.trim() : '—';
+    const dotOf = {tracking:'ok',detecting:'info',temp_lost:'warn',lost:'bad',other:'off'};
+    const rows = [
+      ['观测注入', seen ? '已注入' : '未注入', seen ? 'info' : 'off', (seen ? '模拟检测已注入' : '模拟检测未注入') + ' · 合成真值角点 ' + cs.length + ' 个'],
+      ['状态判定', si[0], dotOf[si[1]] || 'off', 'state：' + rawState + ' · 环节：' + stName(f.stage)],
+      ['位姿解算', hasSolve ? '有读数' : '无读数', hasSolve ? 'ok' : 'off', solveBits.join(' · ') || '没有 tracked、xyz 或 error_mm 读数'],
+      ['规划调试', hasPlan ? '有输出' : '无输出', hasPlan ? 'ok' : 'off', planBits.join(' · ') || '没有 yaw、pitch 或 aim 读数']
+    ];
+    const steps = $('steps'); steps.replaceChildren();
+    rows.forEach(r => steps.append(el('li','','', el('i','dot ' + r[2]), el('div','','', el('div','step-h','', el('b','',r[0]), el('span','step-s',r[1])), el('p','',r[3])))));
+    const mv = num(f.model); $('modelVal').textContent = mv === null ? '—' : (Number.isInteger(mv) ? String(mv) : fmt(mv,1)); $('modelUnit').textContent = mv === null ? '本帧未选模拟图' : '个 · 仅所选模拟图';
+    scrub.value = String(pos);
+    scrub.style.setProperty('--p', pool.length > 1 ? (pos / (pool.length - 1) * 100).toFixed(1) + '%' : '0%');
+    const ts = fmtSec(no);
+    scrub.setAttribute('aria-valuetext', '模拟 ' + ts + '，第 ' + no + ' 帧（' + (pos + 1) + '/' + pool.length + '）');
+    $('simTime').textContent = '模拟 ' + ts; $('counter').textContent = '帧 ' + no + ' · ' + (pos + 1) + '/' + pool.length;
+    jumps.querySelectorAll('.jump').forEach(b => { if (b.dataset.i === String(no)) b.setAttribute('aria-current','true'); else b.removeAttribute('aria-current'); });
+    $('angleNow').textContent = 'yaw ' + deg(f.yaw) + ' · pitch ' + deg(f.pitch);
+    canvas.setAttribute('aria-label', '第 ' + no + ' 帧（模拟 ' + ts + '）合成视场，非实拍。' + ((!!tr || cs.length > 0) ? '有注入真值。' : '无注入真值。') + (seen ? '模拟检测已注入。' : '模拟检测未注入。') + (tk ? '有估计中心。' : '无估计中心。') + (am ? '有规划调试点。' : '无规划调试点。'));
+    chart.setAttribute('aria-label', '规划调试角折线图。本帧 yaw ' + (num(f.yaw) === null ? '无读数' : fmt(f.yaw,1) + ' 度') + '，pitch ' + (num(f.pitch) === null ? '无读数' : fmt(f.pitch,1) + ' 度') + '。');
+    drawField(); drawChart();
+  }
+  function prep(c){
+    const r = c.getBoundingClientRect(), d = Math.min(window.devicePixelRatio || 1,2);
+    const w = Math.max(1,Math.round(r.width)), h = Math.max(1,Math.round(r.height)), pw = Math.max(1,Math.round(w*d)), ph = Math.max(1,Math.round(h*d));
+    if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; }
+    const g = c.getContext('2d'); g.setTransform(d,0,0,d,0,0); g.clearRect(0,0,w,h);
+    return {g,w,h};
+  }
+  function drawField(){
+    const f = pool[pos] || all[0], {g,w,h} = prep(canvas);
+    const tr = point(f.truth), cs = cornersOf(f.corners), tk = point(f.tracked), am = point(f.aim);
+    const hasAny = !!tr || cs.length > 0 || !!tk || !!am;
+    const X = u => u / W * w, Y = v => v / H * h;
+    g.fillStyle = COLOR.bg; g.fillRect(0,0,w,h);
+    const gr = g.createRadialGradient(w*.52,h*.43,0,w*.52,h*.43,Math.max(w,h)*.72);
+    gr.addColorStop(0,'rgba(58,108,86,.42)'); gr.addColorStop(.55,'rgba(22,48,39,.24)'); gr.addColorStop(1,'rgba(8,18,15,0)');
+    g.fillStyle = gr; g.fillRect(0,0,w,h);
+    g.lineWidth = 1; g.strokeStyle = COLOR.grid;
+    for (let i = 1; i < 12; i++) { const x = Math.round(w*i/12) + .5; g.beginPath(); g.moveTo(x,0); g.lineTo(x,h); g.stroke(); }
+    for (let j = 1; j < 9; j++) { const y = Math.round(h*j/9) + .5; g.beginPath(); g.moveTo(0,y); g.lineTo(w,y); g.stroke(); }
+    g.strokeStyle = COLOR.axis; g.beginPath(); g.moveTo(w/2+.5,0); g.lineTo(w/2+.5,h); g.moveTo(0,h/2+.5); g.lineTo(w,h/2+.5); g.stroke();
+    g.strokeStyle = 'rgba(235,242,229,.09)'; g.beginPath(); g.arc(w/2,h/2,Math.min(w,h)*.17,0,7); g.stroke();
+    const cx = tr ? tr[0] : cs.length ? cs.reduce((s,p) => s+p[0],0)/cs.length : tk ? tk[0] : am ? am[0] : W/2;
+    const cy = tr ? tr[1] : cs.length ? cs.reduce((s,p) => s+p[1],0)/cs.length : tk ? tk[1] : am ? am[1] : H/2;
+    const bw = cs.length ? Math.max(...cs.map(p => p[0])) - Math.min(...cs.map(p => p[0])) : W*.07;
+    const bh = cs.length ? Math.max(...cs.map(p => p[1])) - Math.min(...cs.map(p => p[1])) : H*.07;
+    const bodyW = X(Math.min(W*.42,Math.max(W*.10,bw*1.9))), bodyH = Y(Math.min(H*.42,Math.max(H*.11,bh*1.75))), bx = X(cx), by = Y(cy), rad = Math.min(bodyW,bodyH)*.13;
+    g.save(); g.globalAlpha = hasAny ? 1 : .6;
+    g.fillStyle = 'rgba(0,0,0,.24)'; box(g,bx-bodyW/2+3,by-bodyH/2+6,bodyW,bodyH,rad); g.fill();
+    g.fillStyle = 'rgba(31,66,52,.62)'; g.strokeStyle = 'rgba(228,238,222,.36)'; g.lineWidth = 1.5; box(g,bx-bodyW/2,by-bodyH/2,bodyW,bodyH,rad); g.fill(); g.stroke();
+    g.strokeStyle = 'rgba(228,238,222,.13)'; g.lineWidth = 1; box(g,bx-bodyW/2+7,by-bodyH/2+7,bodyW-14,bodyH-14,Math.max(3,rad-3)); g.stroke();
+    g.fillStyle = 'rgba(228,238,222,.16)'; const barW = Math.max(3,bodyW*.045), barH = bodyH*.36;
+    box(g,bx-bodyW/2+9,by-barH/2,barW,barH,2); g.fill(); box(g,bx+bodyW/2-9-barW,by-barH/2,barW,barH,2); g.fill();
+    if (cs.length >= 3) { g.beginPath(); cs.forEach((p,i) => i ? g.lineTo(X(p[0]),Y(p[1])) : g.moveTo(X(p[0]),Y(p[1]))); g.closePath(); g.fillStyle = 'rgba(244,201,93,.10)'; g.fill(); g.strokeStyle = 'rgba(244,201,93,.9)'; g.lineWidth = 1.6; g.setLineDash([7,4]); g.stroke(); g.setLineDash([]); }
+    else if (cs.length === 2) { g.strokeStyle = 'rgba(244,201,93,.85)'; g.lineWidth = 1.5; g.setLineDash([6,4]); g.beginPath(); g.moveTo(X(cs[0][0]),Y(cs[0][1])); g.lineTo(X(cs[1][0]),Y(cs[1][1])); g.stroke(); g.setLineDash([]); }
+    else { g.strokeStyle = 'rgba(228,238,222,.26)'; g.lineWidth = 1.2; g.setLineDash([4,4]); box(g,bx-bodyW*.3,by-bodyH*.26,bodyW*.6,bodyH*.52,4); g.stroke(); g.setLineDash([]); }
+    g.restore();
+    if (tr && tk) { g.strokeStyle = 'rgba(142,240,182,.38)'; g.lineWidth = 1; g.setLineDash([3,4]); g.beginPath(); g.moveTo(X(tr[0]),Y(tr[1])); g.lineTo(X(tk[0]),Y(tk[1])); g.stroke(); g.setLineDash([]); }
+    cs.forEach(p => { const x = X(p[0]), y = Y(p[1]); g.fillStyle = '#10211b'; g.strokeStyle = COLOR.truth; g.lineWidth = 2; g.beginPath(); g.rect(x-3.5,y-3.5,7,7); g.fill(); g.stroke(); });
+    if (tr) { const x = X(tr[0]), y = Y(tr[1]); g.strokeStyle = 'rgba(244,201,93,.55)'; g.lineWidth = 1.5; g.beginPath(); g.arc(x,y,8,0,7); g.stroke(); g.fillStyle = COLOR.truth; g.beginPath(); g.arc(x,y,4,0,7); g.fill(); g.strokeStyle = COLOR.bg; g.lineWidth = 1.2; g.stroke(); }
+    if (tk) { const x = X(tk[0]), y = Y(tk[1]); g.save(); g.translate(x,y); g.rotate(Math.PI/4); g.fillStyle = COLOR.est; g.strokeStyle = COLOR.bg; g.lineWidth = 2; box(g,-5.5,-5.5,11,11,1.5); g.fill(); g.stroke(); g.restore(); g.strokeStyle = 'rgba(142,240,182,.55)'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x-11,y); g.lineTo(x-7,y); g.moveTo(x+7,y); g.lineTo(x+11,y); g.moveTo(x,y-11); g.lineTo(x,y-7); g.moveTo(x,y+7); g.lineTo(x,y+11); g.stroke(); }
+    if (am) { const x = X(am[0]), y = Y(am[1]); g.strokeStyle = COLOR.aim; g.lineWidth = 2; g.beginPath(); g.arc(x,y,8,0,7); g.stroke(); g.fillStyle = COLOR.aim; g.beginPath(); g.arc(x,y,2.2,0,7); g.fill(); g.lineWidth = 1.2; g.beginPath(); g.moveTo(x-12,y); g.lineTo(x-9,y); g.moveTo(x+9,y); g.lineTo(x+12,y); g.moveTo(x,y-12); g.lineTo(x,y-9); g.moveTo(x,y+9); g.lineTo(x,y+12); g.stroke(); }
+    const tags = [];
+    const tag = (text,x,y,color,dx,dy) => {
+      g.font = '700 11px ' + SANS; const tw = Math.ceil(g.measureText(text).width) + 14, th = 20;
+      const opts = [[dx,dy],[-dx-tw,dy],[dx,-dy-th],[-dx-tw,-dy-th],[dx+tw*.7,dy-th-4],[-dx-tw*1.7,dy-th-4]];
+      let best = null;
+      for (const o of opts) { const p = {x:Math.max(8,Math.min(w-8-tw,x+o[0])),y:Math.max(42,Math.min(h-46-th,y+o[1])),w:tw,h:th}; if (!tags.some(q => p.x < q.x+q.w+4 && p.x+p.w+4 > q.x && p.y < q.y+q.h+4 && p.y+p.h+4 > q.y)) { best = p; break; } }
+      if (!best) best = {x:Math.max(8,Math.min(w-8-tw,x+dx)),y:Math.max(42,Math.min(h-46-th,y+dy)),w:tw,h:th};
+      tags.push(best);
+      const lx = Math.max(best.x,Math.min(x,best.x+best.w)), ly = Math.max(best.y,Math.min(y,best.y+best.h));
+      g.strokeStyle = color; g.lineWidth = 1; g.globalAlpha = .65; g.beginPath(); g.moveTo(x,y); g.lineTo(lx,ly); g.stroke(); g.globalAlpha = 1;
+      g.fillStyle = color; box(g,best.x,best.y,best.w,best.h,4); g.fill(); g.fillStyle = '#10201a'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(text,best.x+7,best.y+best.h/2+.5);
+    };
+    if (tr) tag('真值',X(tr[0]),Y(tr[1]),COLOR.truth,12,-27); else if (cs.length) tag('真值框',X(cs[0][0]),Y(cs[0][1]),COLOR.truth,12,-27);
+    if (tk) tag('估计',X(tk[0]),Y(tk[1]),COLOR.est,12,13);
+    if (am) tag('瞄准',X(am[0]),Y(am[1]),COLOR.aim,12,-27);
+    if (!hasAny) { g.fillStyle = 'rgba(238,242,232,.58)'; g.font = '600 12px ' + SANS; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('本帧没有注入目标或估计结果',w/2,h/2); }
+  }
+  function drawChart(){
+    const {g,w,h} = prep(chart), L = CD.l, R = CD.r, T = CD.t, B = CD.b, iw = Math.max(1,w-L-R), ih = Math.max(1,h-T-B);
+    g.strokeStyle = '#ebe4d8'; g.lineWidth = 1;
+    for (let j = 0; j < 4; j++) { const y = Math.round(T + ih*j/3) + .5; g.beginPath(); g.moveTo(L,y); g.lineTo(w-R,y); g.stroke(); }
+    const vals = pool.map((f,k) => ({k,y:num(f.yaw),p:num(f.pitch)})), nums = [];
+    vals.forEach(v => { if (v.y !== null) nums.push(v.y); if (v.p !== null) nums.push(v.p); });
+    const X = k => L + iw * (pool.length <= 1 ? .5 : k/(pool.length-1));
+    if (!nums.length) { g.fillStyle = '#687169'; g.font = '500 11px ' + SANS; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('本段没有 yaw / pitch 读数',w/2,h/2); return; }
+    let lo = Math.min(...nums), hi = Math.max(...nums); if (hi - lo < 1) { hi += 1; lo -= 1; } const pad = (hi - lo) * .16; lo -= pad; hi += pad;
+    const Y = v => T + ih * (hi - v) / (hi - lo);
+    g.font = '500 9px ' + MONO; g.fillStyle = '#687169'; g.textAlign = 'right'; g.textBaseline = 'middle';
+    const tick = v => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)) + '°';
+    g.fillText(tick(hi),L-5,T+2); g.fillText(tick((hi+lo)/2),L-5,T+ih/2); g.fillText(tick(lo),L-5,T+ih-2);
+    if (lo < 0 && hi > 0) { const y0 = Math.round(Y(0)) + .5; g.strokeStyle = 'rgba(28,42,35,.25)'; g.setLineDash([2,3]); g.beginPath(); g.moveTo(L,y0); g.lineTo(w-R,y0); g.stroke(); g.setLineDash([]); }
+    const cx = X(pos); g.strokeStyle = 'rgba(28,42,35,.22)'; g.setLineDash([3,3]); g.beginPath(); g.moveTo(cx,T); g.lineTo(cx,T+ih); g.stroke(); g.setLineDash([]);
+    const line = (key,col) => { g.strokeStyle = col; g.lineWidth = 2; g.lineJoin = 'round'; g.lineCap = 'round'; let open = false; g.beginPath(); vals.forEach(v => { if (v[key] === null) { open = false; return; } const x = X(v.k), y = Y(v[key]); if (open) g.lineTo(x,y); else { g.moveTo(x,y); open = true; } }); g.stroke(); };
+    line('y','#c75a2c'); line('p','#2c7a70');
+    const cur = vals[pos]; if (cur) [['y','#c75a2c'],['p','#2c7a70']].forEach(([key,col]) => { if (cur[key] === null) return; g.fillStyle = col; g.beginPath(); g.arc(X(pos),Y(cur[key]),3.4,0,7); g.fill(); g.strokeStyle = '#fffdf8'; g.lineWidth = 1.5; g.stroke(); });
+    g.font = '500 9px ' + SANS; g.fillStyle = '#6f7770'; g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.fillText('起点',L,h-3); g.textAlign = 'right'; g.fillText('终点',w-R,h-3);
+  }
+  stageSel.addEventListener('change', applyStage);
+  speedSel.addEventListener('change', () => { speed = Number(speedSel.value) || 1; if (playing) setPlaying(true); });
+  playBtn.addEventListener('click', () => setPlaying(!playing));
+  $('restart').addEventListener('click', () => { pos = 0; setPlaying(true); render(); });
+  scrub.addEventListener('input', e => { setPlaying(false); pos = Math.max(0,Math.min(pool.length - 1,Number(e.target.value) || 0)); render(); });
+  chart.addEventListener('pointerdown', e => { const r = chart.getBoundingClientRect(), frac = Math.max(0,Math.min(1,(e.clientX - r.left - CD.l) / Math.max(1,r.width - CD.l - CD.r))); setPlaying(false); pos = Math.round(frac * (pool.length - 1)); render(); });
+  document.addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = e.target && e.target.tagName; if (['SELECT','INPUT','TEXTAREA','BUTTON'].includes(tag)) return;
+    if (e.key === ' ') { e.preventDefault(); setPlaying(!playing); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); setPlaying(false); pos = Math.min(pool.length - 1,pos + 1); render(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); setPlaying(false); pos = Math.max(0,pos - 1); render(); }
+  });
+  let raf = 0; const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { drawField(); drawChart(); }); };
+  if (window.ResizeObserver) { const ro = new ResizeObserver(redraw); ro.observe(canvas); ro.observe(chart); }
+  window.addEventListener('resize', redraw);
+  applyStage();
+  if (!reduce) setPlaying(true);
+}
+</script>
+</body>
+</html>

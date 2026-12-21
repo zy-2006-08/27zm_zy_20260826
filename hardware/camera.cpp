@@ -1,6 +1,8 @@
 #include "camera.hpp"
 
+#include <cmath>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -112,7 +114,20 @@ namespace io
       auto gain = tools::read<double>(yaml, "gain");
       auto vid_pid = "2bdf:0001";
 
-      camera_ = std::make_unique<HikRobot>(sn, exposure_us, gain, vid_pid, flip, mirror);
+      // 可选 camera_fps: 仅海康读取；未写保留设备当前帧率，写了必须是 float 范围内大于 0 的有限数字。
+      std::optional<double> camera_fps;
+      const auto fps_node = yaml["camera_fps"];
+      if (fps_node)
+      {
+        const float fps = fps_node.as<float>(0.f);
+        if (!std::isfinite(fps) || fps <= 0.f)
+          throw std::runtime_error(
+            "camera_fps 非法" + (fps_node.IsScalar() ? " \"" + fps_node.Scalar() + "\"" : std::string()) +
+            " (" + config_path + "): 需要大于 0 的有限数字（float 范围内）");
+        camera_fps = fps;
+      }
+
+      camera_ = std::make_unique<HikRobot>(sn, exposure_us, gain, vid_pid, flip, mirror, camera_fps);
     }
 
     else if (camera_name == "daheng")

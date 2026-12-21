@@ -12,8 +12,9 @@ using namespace std::chrono_literals;
 
 namespace io
 {
-  HikRobot::HikRobot(std::string sn, double exposure_us, double gain, const std::string & vid_pid, bool flip, bool mirror)
-  : CameraBase(sn), exposure_us_(exposure_us), gain_(gain), flip_(flip), mirror_(mirror), daemon_quit_(false), vid_(-1), pid_(-1)
+  HikRobot::HikRobot(std::string sn, double exposure_us, double gain, const std::string & vid_pid, bool flip, bool mirror,
+                     std::optional<double> camera_fps)
+  : CameraBase(sn), exposure_us_(exposure_us), gain_(gain), flip_(flip), mirror_(mirror), camera_fps_(camera_fps), daemon_quit_(false), vid_(-1), pid_(-1)
   {
     set_vid_pid(vid_pid);
     if (libusb_init(NULL)) tools::logger()->warn("Unable to init libusb!");
@@ -121,7 +122,7 @@ namespace io
     MVCC_FLOATVALUE gainRange;
     MV_CC_GetFloatValue(handle_, "AutoGainUpperLimit", &gainRange);  //获取增益值范围
     set_float_value("Gain", gain_ * gainRange.fMax);
-    // MV_CC_SetFrameRate(handle_, 250);
+    apply_frame_rate();
 
     ret = MV_CC_StartGrabbing(handle_);
     if (ret != MV_OK)
@@ -300,6 +301,44 @@ namespace io
       tools::logger()->warn("MV_CC_SetEnumValue(\"{}\", {}) failed: {:#x}", name, value, ret);
       return;
     }
+  }
+
+  // 每次打开/重连都在 StartGrabbing 前重新设置；只改当前会话(易失)参数，不写用户集。
+  // 任何失败只告警不中断采集，避免 daemon 因此反复 reset_usb/重连。
+  void HikRobot::apply_frame_rate()
+  {
+    if (!camera_fps_) return;
+    const double target = *camera_fps_;
+
+    const int enable_ret = MV_CC_SetBoolValue(handle_, "AcquisitionFrameRateEnable", true);
+    const int rate_ret = MV_CC_SetFloatValue(handle_, "AcquisitionFrameRate", static_cast<float>(target));
+
+    bool enable_read = false;
+    const int enable_get_ret = MV_CC_GetBoolValue(handle_, "AcquisitionFrameRateEnable", &enable_read);
+    MVCC_FLOATVALUE rate{}, resulting{};
+    const int rate_get_ret = MV_CC_GetFloatValue(handle_, "AcquisitionFrameRate", &rate);
+    const int resulting_get_ret = MV_CC_GetFloatValue(handle_, "ResultingFrameRate", &resulting);
+    const bool rate_read = rate_get_ret == MV_OK && std::isfinite(rate.fCurValue);
+    const bool resulting_read = resulting_get_ret == MV_OK && std::isfinite(resulting.fCurValue);
+    constexpr double kTol = 0.05;
+    const bool ok = enable_ret == MV_OK && rate_ret == MV_OK &&
+                    enable_get_ret == MV_OK && enable_read &&
+                    rate_read && std::abs(rate.fCurValue - target) <= kTol &&
+                    resulting_read && resulting.fCurValue >= target - kTol;
+
+    if (ok)
+    {
+      tools::logger()->info("海康帧率已设置：要求 {} fps，AcquisitionFrameRate 读回 {} fps，ResultingFrameRate {} fps",
+                            target, rate.fCurValue, resulting.fCurValue);
+      return;
+    }
+    tools::logger()->warn(
+      "海康帧率未达到要求：要求 {} fps，设置开关返回 {:#x}，设置帧率返回 {:#x}，"
+      "开关读回 {} (返回 {:#x})，AcquisitionFrameRate 读回 {} (返回 {:#x})，"
+      "ResultingFrameRate 读回 {} (返回 {:#x})；请检查设备支持、曝光/读出时间与 USB 带宽",
+      target, enable_ret, rate_ret, enable_read, enable_get_ret,
+      rate_read ? std::to_string(rate.fCurValue) : "失败", rate_get_ret,
+      resulting_read ? std::to_string(resulting.fCurValue) : "失败", resulting_get_ret);
   }
 
   void HikRobot::set_vid_pid(const std::string & vid_pid)

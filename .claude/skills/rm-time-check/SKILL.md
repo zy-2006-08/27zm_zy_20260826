@@ -1,6 +1,6 @@
 ---
 name: rm-time-check
-description: 在 Mac 端通过有线 SSH 对无屏 Linux 小电脑、海康或大恒相机、STM32 V2 串口做静态对时验收。负责检查、定位、最小软件修复、复测和中文报告，不启动运动控制。用户提到装好硬件、全链路对时、SSH 无头联调或测试失败自己修时使用。
+description: 在 Mac 端通过有线 SSH 对无屏 Linux 小电脑、海康或大恒相机、STM32 V2 串口做静态对时验收；另支持海康相机 30 FPS 限速排查、高帧率实测与恢复。负责检查、定位、复测和中文报告，不启动运动控制。
 ---
 
 # Mac → 网线 → Linux 小电脑：静态对时验收
@@ -10,17 +10,17 @@ description: 在 Mac 端通过有线 SSH 对无屏 Linux 小电脑、海康或�
 ## 1. 先确认边界
 
 1. 在 Mac 找到视觉仓库（本机原路径 `/Users/zy/RM27_zimiao/27zm_zy_20260831`），读 `AGENTS.md` 和 `.claude/skills/rm-vision-onboarding/SKILL.md`。`git status -sb`、`git log -1 --oneline` 确认分支与改动；基线 `feat/gimbal-time-sync`、视觉 `d189c19`、电控 `4e85868` 或兼容更新。不要切分支、覆盖脏文件或假设板上已烧录这个版本。脚本和本文件必须在同一目录；只有文字没有附件时请用户给完整 Skill 文件夹或打开原仓库。
-2. 只使用用户指定的、已能登录的 SSH 主机别名（历史 `xiaodiannao`，先核实）。不寻找其它主机，不改网络、SSH 配置或主机校验，不索要密码和密钥。无终端权限或主机未确认时，先问用户。不要连接其他机器。没有网线或 SSH 尚未配好时停止在 Mac 自测，说明需要小电脑已有网络配置、SSH 服务及已验证的登录方式。
+2. 只使用用户指定的、已能登录的 SSH 主机别名（本台为 `jet2`，先核实）。不寻找其它主机，不改网络、SSH 配置或主机校验，不索要密码和密钥。无终端权限或主机未确认时，先问用户。不要连接其他机器。没有网线或 SSH 尚未配好时停止在 Mac 自测，说明需要小电脑已有网络配置、SSH 服务及已验证的登录方式。
 3. **不启动** `rb_auto_aim_debug`、快捷键、自启动服务、显示窗口或任何控制程序。禁止下发控制、开火、激光指令，禁止烧录、使电机动作、绕过看门狗、改标定或 3 ms 时间补偿。不得 `sudo`、杀占用程序、改权限/驱动、替换小电脑现有工程、推送或安装依赖。遇到这些需求先停，报告原因，交给用户单独处理。不要用假 SDK、假数据或放宽阈值换取真机通过。
 
 ## 2. Mac 自测、远端预检
 
-以下命令均从 **Mac 视觉仓库根目录** 执行。`S` 指本 Skill 所在目录，外部解压时用实际绝对路径。需要 Python 3.8+、Git、OpenSSH；不需要 Mac 编译 C++。以下 `HOST` 必须换成用户确认的别名。
+以下命令均从 **Mac 视觉仓库根目录** 执行。`S` 指本 Skill 所在目录，外部解压时用实际绝对路径。需要 Python 3.8+、Git、OpenSSH；不需要 Mac 编译 C++。以下 `HOST` 必须换成用户确认的别名。只测相机帧率时，做完预检就直接跳到“海康高帧率专项”，不要求电控、串口或远程编译。
 
 ```bash
 S="$PWD/.claude/skills/rm-time-check"
-python3 -B "$S/test_check.py"
-HOST=xiaodiannao
+python3 -B -m unittest discover -s "$S"
+HOST=jet2
 ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes -oConnectTimeout=8 "$HOST" 'hostname; uname -sm; id; df -h /tmp; command -v cmake c++ tar timeout flock pgrep fuser; ls -l /dev/serial/by-id/ /dev/ttyACM* /dev/ttyUSB* 2>/dev/null; lsusb; ps -eo comm | grep -Ei "rm_time_check|rb_auto|capture|calibrat|camera|detect_test|test_simple|hik_grab|serial_monitor|GxViewer|MVS" || :'
 ```
 
@@ -33,6 +33,39 @@ python3 -B "$S/run.py" "$HOST"
 ```
 
 脚本从 Mac 当前工作树读取 Git 已跟踪的 `hardware/`、`tools/` 源码及随仓库发布的海康库、指定测试、`src/FrameTiming.hpp` 和 `configs/sb_long.yaml`，外加本目录诊断程序。不会上传 `.git`、录像、模型或个人日志。通过 SSH 在远端新建私有 `/tmp/rm-clock.*` 单独构建，执行目录为其 `build/`。不依赖远端已有仓库、OpenVINO、Rerun 或 TensorRT。需要 Linux x86_64/aarch64、CMake ≥3.16、C++17、OpenCV、Eigen、fmt、spdlog、yaml-cpp、libusb 和相机运行库。当前 `io` 链接两套 SDK；海康需要可用的传输层，大恒须是真实 `gxiapi`。不自动联网下载。
+
+## 海康高帧率专项（独立，不能默认随对时运行）
+
+只问相机帧率时，执行上面主机、相机身份和独占预检后直接做本节，**不用串口或 STM32，不跑第 3 节**。静止即可，不需要移动目标。先确认相机通电、机构断能、无弹，预览、采集、对时和自启动均未占用。仅支持这套 Jetson aarch64 + `/opt/MVS` Python SDK + 单台 MV-CS016-10UC。全 SN 从已确认设备核对，报告只写尾号。大恒、其他型号、其他基线只报告限制，不套用写参流程。
+
+1. 只读。以下命令都由 Mac 上的 AI 执行，`S`、`HOST` 同上，`SN` 为已核对的完整序列号。保留退出码、原始日志和 `FPS_DONE`。看 USB 协商速度、帧率开关、设定值、设备估算值 `ResultingFrameRate`、曝光、增益、触发、尺寸和像素格式。设备估算不是实测。
+
+   ```bash
+   D=$(mktemp -d "${TMPDIR:-/tmp}/rm-fps.XXXXXXXX")
+   bash "$S/fps.sh" "$HOST" "$SN" >"$D/before.log" 2>&1
+   ```
+
+2. 开关开启且设置 30 时，设备自身限制出帧。先说明本轮只临时改 `AcquisitionFrameRate`，30 → 60 → 90 → 120，约 45 秒，分别预热 1 秒再采至少 10 秒，不保存图像，最后恢复 30。没有这次明确许可就提问并等回复。**授权对时、只读或预览不等于授权改帧率**。不要和其他相机任务并发。
+
+   ```bash
+   bash "$S/fps.sh" "$HOST" "$SN" --sweep >"$D/sweep.log" 2>&1
+   ```
+
+3. 每档先停采再设值、读回、启动、逐帧检查。只在 USB ≥5000 Mbps、1440×1080 BayerRG8、连续采集、触发关闭、曝光和增益手动、原限速开启且为 30 时升档。以 `帧间隔数 / 主机单调时间跨度` 算实际收帧率；检查帧号、设备时间戳、残帧和 SDK 丢包字段。短测通过条件：距目标 ≤2%、无跳号或错误、时间戳递增、到帧间隔 P95 ≤1.5 倍周期且最大 ≤2 倍、设备 tick 最大间隔 ≤1.5 倍中位数。这是本台架筛查标准，非厂商承诺。短测没跳号不等于长期不丢帧。报告逐档实收、帧数、跳号、P95/最大间隔和最高通过档，不把设备出帧当成推理 FPS。
+4. 失败即停止升档，脚本在 `finally` 还原并读回。无论成败先确认采集已退出、锁和设备释放，再重新打开核验。SSH 断开或强杀时不能保证恢复；等远端超时退出，先重新核对主机和设备，再只读检查。**没有 `RESTORED`、`FPS_DONE`、四档通过和独立复读一致，不报整轮通过**。恢复未确认时停止后续步骤、告知用户，不强杀或自动改其他参数。
+
+   ```bash
+   bash "$S/fps.sh" "$HOST" "$SN" >"$D/after.log" 2>&1
+   grep '^ORIGINAL ' "$D/before.log" >"$D/original"
+   grep '^ORIGINAL ' "$D/after.log" >"$D/reopened"
+   test -s "$D/original" && cmp "$D/original" "$D/reopened"
+   ```
+
+### 如何达到高帧率
+
+- **设备端**：先看 `AcquisitionFrameRateEnable`。开启时改 `AcquisitionFrameRate` 到实测通过的目标，不要关闭限速后盲跑最大值。曝光要短于帧周期，120 FPS 每帧 8333 µs，本机曝光 3500 µs 可用；曝光短不保证读出和传输跟得上。速度只有 480 Mbps 时先排查 USB 3 线、接口和集线器。读回低于预期再查触发、曝光、传感器读出和吞吐限制，勿擅改分辨率、曝光或增益。
+- **程序端**：`configs/sb_long.yaml` 的 `camera_fps: 120` 在海康每次打开和重连时生效，不写永久用户集。未配置时保留设备设置，大恒忽略。检查设置日志和实测值；告警后驱动仍会继续取图。对时、台架及 QA 的相机采集也可能使用这份配置，先说明设置并确认授权。已是 120 时不要为升档测试先降回 30；要测实际检测速度按相邻 `rm-vision-doctor/SKILL.md` 的 TensorRT 专项执行。
+- **验证链路**：专项退出后会恢复 30。正式启用新档后，须重新验证真实采集、时间映射和下游处理速度。10 Hz 日志、网页预览、显示限流与实际帧率不同；程序处理慢时查图像转换、排队和帧龄，不要把 `--fps` 验收阈值当设帧率。2026-12-21 本机 3500 µs、USB 5 Gbps 的历史实收约 30/60/90/120 FPS，仅作参考，不替代本轮实测。
 
 ## 3. 一次确认后自动跑四项
 

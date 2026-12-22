@@ -11,6 +11,10 @@ description: 自瞄统一体检。Mac 上先离线自测、Linux 仿真，再按
 
 ## 0. 先不接硬件
 
+**完整离线验收**：在视觉根目录执行 `python3 -B .claude/skills/rm-vision-doctor/doctor.py accept`。复用下方 Mac 自测、快捷键检查、隔离 Linux `--safety` 和回放，无需重复跑。仅借用已有且已关机的 `spvision`，结束核对停机状态。输出到仓库旁新建的 `vision-accept-*` 目录，先看 `报告.html`，失败查对应日志；非零退出或缺证据不能报通过。没有环境时只做能跑的部分，不连接设备补测。
+
+Linux 先在副本用 `checkAutoAim` 检查当前配置，`linux.log` 逐键列出类型、单位、默认值和未使用分支。错误会中止，警告需要复核。新增读取键或修改默认值时同步维护 `devTools/checkAutoAim.cpp`。`ConfigValidation` 用合成配置做反例；`WriteDiagnostics` 用内存回调测试完整写入、短写、零字节、异常和阻塞退出。阻塞试验通过只说明复现了等待，不代表同步写能被中断。主机写入不代表对端接收。打包工具只选 Git 跟踪文件，未跟踪的新头文件不会随快照上传。
+
 1. Mac，Python ≥3.9：`D=.claude/skills/rm-vision-doctor`，`python3 -B "$D/doctor.py" offline`。跑时间、台架、QA 的合成测试，在临时目录验证打包和隔离补丁。任一出错先定位，不得绕开保护。若有匹配电控仓库和编译工具，按相邻 `rm-bench-check/SKILL.md` 做**无主机参数**的 `python3 -B .claude/skills/rm-bench-check/run.py`，记录固件版本和阻塞项，不能当作板上固件一致。
 2. 要看仿真，记录本次视觉 `git rev-parse --short HEAD` 和工作树差异。用有依赖的本地 Linux 隔离环境，禁网、不映射设备、仓库只读；没有环境就报未测，不擅自安装或连接小电脑。用现有 `spvision` 时先确认已停止，再用 `bash "$D/lima.sh" >"$LOG"`（`LOG` 为新的绝对路径），它会停机并验证。已有合适 Linux 容器内可直接从视觉根目录 `bash .claude/skills/rm-vision-doctor/simulate.sh >"$LOG" 2>&1`。失败先看日志，不能拿旧结果替代。模拟用的 SDK 桩只许用于隔离软件测试。
 3. 检查 Linux 日志中的 `PlannerState` 是否通过。这是独立的合成样本回归，检查角度单位、换目标、重新建轨和保护等待，不是执行机构实测。成功后 Mac 从根目录 `python3 -B "$D/doctor.py" replay "$LOG" "$NEW_HTML" --commit "$REV"`（`NEW_HTML` 是不存在的 HTML 文件，`REV` 是仿真时记录的版本）。给用户可直接双击的本地路径。确认能播放、暂停、跳转。先说发现的问题，再说覆盖范围和未测项。

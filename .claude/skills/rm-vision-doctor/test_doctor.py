@@ -7,6 +7,23 @@ import unittest
 import doctor
 
 
+class AcceptanceTest(unittest.TestCase):
+    def test_zero_tx_is_not_full_acceptance(self):
+        lines = ['RM_PASS ' + step for step in ('config', 'build', 'ctest', 'preview', 'safety')]
+        lines += ['RM_END zero_tx', 'spvision: Stopped']
+        lines += [f'{i:2}/10 Test {"#" + str(i):>3}: {name} .... Passed    0.01 sec' for i, name in enumerate(
+            ('ConfigValidation', 'WriteDiagnostics', 'Publication', 'PlannerState'), 1)]
+        def passes(rows):
+            return all(ok for _, ok in doctor.linux_checks('\n'.join(rows)))
+        self.assertTrue(passes(lines))
+        self.assertTrue(passes([s.replace('Test  #', 'Test #') for s in lines]))
+        self.assertFalse(passes([s.replace('Passed', 'Failed') for s in lines]))
+        for i, line in enumerate(lines):
+            with self.subTest(missing=line):
+                self.assertFalse(passes(lines[:i] + lines[i + 1:]))
+        self.assertFalse(passes(lines + ['RM_END zero_tx']))
+
+
 class ReplayTest(unittest.TestCase):
     def test_expired(self):
         row = ['244', '0'] + ['0', '1'] * 4 + ['-1', 'temp_lost'] + [''] * 4

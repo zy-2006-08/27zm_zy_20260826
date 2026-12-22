@@ -15,14 +15,15 @@ HEAD = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\] \[(\w+)\] (.*)")
 FRAME = re.compile(r"^(fps::|\[\d+\] yolo: )")  # 兼容旧日志中的 [帧号] yolo:
 DETECT = re.compile(r"近2秒 (\d+) 帧, 有目标 (\d+) 帧")
 REFINE = re.compile(r"角点精修 (\d+)/(\d+) 成功")
-SENT = re.compile(r"近2秒发出 (\d+) 帧")
+SENT = re.compile(r"\[Gimbal\] (?:近2秒发出|本周期尝试写) (\d+) 帧")
 SENT_ON = re.compile(r"\((\d+) 帧\)")
+WRITES = re.compile(r"主机完整写入 (\d+), 非零短写 (\d+), 零字节 (\d+), 异常 (\d+)\b")
 DIST = re.compile(r" d=([-\d.]+)")
 VYAW = re.compile(r" vyaw=([-\d.]+)")
 SPEED = re.compile(r" v=([-\d.]+)")
 NUMBER = re.compile(r"(^|[^A-Za-z_])-?\d+(\.\d+)?")
 LEVELS = {"warning": "警告", "error": "错误", "critical": "严重"}
-PERIODIC = ("[识别率]", "[Gimbal] 近2秒")  # 每 2 秒一条的汇总, 单独统计, 不算进警告
+PERIODIC = ("[识别率]", "[Gimbal] 近2秒", "[Gimbal] 本周期尝试写")  # 周期汇总单独统计, 不算进警告
 
 
 @dataclass
@@ -51,8 +52,12 @@ class Window:
     frames: int = 0
     det_total: int = 0
     det_hit: int = 0
-    sent: int = 0
+    sent: int = 0  # 新旧日志都只算尝试，旧日志没有主机写结果
     sent_on: int = 0
+    host_full: int = 0
+    short_writes: int = 0
+    zero_bytes: int = 0
+    exceptions: int = 0
     fires: int = 0
     lags: int = 0
     dist: Avg = field(default_factory=Avg)
@@ -65,6 +70,10 @@ class Window:
         self.det_hit += o.det_hit
         self.sent += o.sent
         self.sent_on += o.sent_on
+        self.host_full += o.host_full
+        self.short_writes += o.short_writes
+        self.zero_bytes += o.zero_bytes
+        self.exceptions += o.exceptions
         self.fires += o.fires
         self.lags += o.lags
         self.dist.merge(o.dist)
@@ -105,7 +114,7 @@ def add_abs(avg: Avg, pattern: re.Pattern[str], msg: str) -> None:
 
 def add_periodic(r: Report, w: Window, msg: str) -> None:
     """处理每 2 秒一条的汇总行: 识别率、角点精修、云台指令。"""
-    if "近2秒" not in msg:
+    if "近2秒" not in msg and not msg.startswith("[Gimbal] 本周期尝试写"):
         return
     det, refine, sent = DETECT.search(msg), REFINE.search(msg), SENT.search(msg)
     if msg.startswith("[识别率]") and det:
@@ -118,13 +127,21 @@ def add_periodic(r: Report, w: Window, msg: str) -> None:
     elif refine:
         r.refine_ok += int(refine.group(1))
         r.refine_total += int(refine.group(2))
-    elif msg.startswith("[Gimbal] 近2秒") and sent:
-        w.sent += int(sent.group(1))
+    elif sent:
+        attempts = int(sent.group(1))
+        w.sent += attempts
         on = SENT_ON.search(msg)
-        if on:
-            w.sent_on += int(on.group(1))
-        else:
-            r.sent_zero += 1
+        controls = int(on.group(1)) if on else 0
+        w.sent_on += controls
+        r.sent_zero += controls == 0
+        results = WRITES.search(msg)
+        if results:
+            full, short, zero, errors = map(int, results.groups())
+            if full + short + zero + errors == attempts:
+                w.host_full += full
+                w.short_writes += short
+                w.zero_bytes += zero
+                w.exceptions += errors
 
 
 def add_line(r: Report, t: datetime, level: str, msg: str) -> None:

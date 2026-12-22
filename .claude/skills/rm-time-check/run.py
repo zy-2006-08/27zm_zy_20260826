@@ -17,7 +17,7 @@ def motion_copy(file, folder):
     if file.endswith('/gimbal.cpp'):
         changes = [
             ('#include "gimbal.hpp"', '#include "gimbal.hpp"\n#include "MotionLog.hpp"'),
-            ('serial_.write(reinterpret_cast<const uint8_t *>(&sb_tx_data_), sizeof(sb_tx_data_));', 'std::abort();'),
+            ('return serial_.write(reinterpret_cast<const uint8_t *>(&sb_tx_data_), sizeof(sb_tx_data_));', 'std::abort(); return std::size_t{0};'),
             ('history_.push(t, q);', '''history_.push(t, q);
       motion::pose(state_, q_);'''),
             ('parser_.reset();', 'motion::broken = true;\n    parser_.reset();')]

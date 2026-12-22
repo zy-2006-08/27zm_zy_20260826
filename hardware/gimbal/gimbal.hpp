@@ -14,6 +14,7 @@
 #include "GimbalFrameParser.hpp"
 #include "ClockSync.hpp"
 #include "PoseHistory.hpp"
+#include "WriteDiagnostics.hpp"
 
 namespace io
 {
@@ -158,6 +159,9 @@ namespace io
     uint32_t probe_id_ = 0;
     std::optional<ClockSync::Time> probe_sent_at_;
     sb_VisionToGimbal sb_tx_data_;
+    WriteDiagnostics writes_;
+    std::size_t control_attempts_ = 0;
+    std::chrono::steady_clock::time_point last_report_ = std::chrono::steady_clock::now();
     GimbalMode mode_ = GimbalMode::IDLE;
     GimbalState state_{};
     PoseHistory history_;

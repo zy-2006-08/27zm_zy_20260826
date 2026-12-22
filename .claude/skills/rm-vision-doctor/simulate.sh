@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Linux 仓库根目录；编译、配置、日志只在临时副本。无需相机或真实串口。
 set -euo pipefail
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --safety ) ]]; then echo 'usage: simulate.sh [--safety]' >&2; exit 2; fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cp -a hardware tools calibration src vision configs CMakeLists.txt devTools "$work/"
@@ -24,7 +25,13 @@ add_executable(testPublication devTools/testPublication.cpp)
 target_compile_options(testPublication PRIVATE -UNDEBUG)
 target_link_libraries(testPublication pthread)
 add_test(NAME Publication COMMAND testPublication)
-set_tests_properties(Publication PROPERTIES TIMEOUT 20)
+add_executable(testWriteDiagnostics devTools/testWriteDiagnostics.cpp)
+target_link_libraries(testWriteDiagnostics pthread)
+add_test(NAME WriteDiagnostics COMMAND testWriteDiagnostics)
+set_tests_properties(Publication WriteDiagnostics PROPERTIES TIMEOUT 20)
+add_executable(checkAutoAim devTools/checkAutoAim.cpp)
+target_link_libraries(checkAutoAim yaml-cpp)
+add_test(NAME ConfigValidation COMMAND checkAutoAim --self-test)
 add_executable(rm_board .claude/skills/rm-vision-qa/BoardCheck.cpp)
 add_executable(testPreviewValidation devTools/testPreviewValidation.cpp)
 foreach(t rm_board testPreviewValidation)
@@ -33,13 +40,22 @@ endforeach()
 EOF
 sed -n '/^enable_testing()/,$p' .claude/skills/rm-time-check/CMakeLists.txt >> CMakeLists.txt
 cmake -S . -B build -DWITH_RERUN=OFF -DUSE_TENSORRT=OFF
-cmake --build build -j3 --target rm_sim rm_board testPreviewValidation testPlannerState testPublication calibrate_input \
-    test{CameraClock,CameraTiming,ClockSync,GimbalFrameParser,PoseHistory,FrameTiming}
+cmake --build build -j3 --target checkAutoAim
+(cd build && ./checkAutoAim ../configs/AutoAim.yaml)
+echo 'RM_PASS config'
+cmake --build build -j3 --target rb_auto_aim_debug rm_sim rm_board testPreviewValidation testPlannerState testPublication testWriteDiagnostics \
+    calibrate_input test{CameraClock,CameraTiming,ClockSync,GimbalFrameParser,PoseHistory,FrameTiming}
+echo 'RM_PASS build'
 cd build
-ctest --output-on-failure --no-tests=error
+ctest -V --no-tests=error
+echo 'RM_PASS ctest'
 ./rm_board --self-test
 ./testPreviewValidation
 timeout 45 python3 -B ../devTools/testPreview.py
+echo 'RM_PASS preview'
 timeout 120 python3 -B ../.claude/skills/rm-vision-doctor/virtual.py
 # 单独给出安全检查的退出状态，不把已复现的问题计作回归通过。
-if [[ ${1:-} == --safety ]]; then ./testPlannerState --safety; fi
+if [[ ${1:-} == --safety ]]; then
+  ./testPlannerState --safety
+  echo 'RM_PASS safety'
+fi

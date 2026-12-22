@@ -72,9 +72,16 @@ def overview(r: Report, total: Window) -> list[str]:
     det = pct(total.det_hit, total.det_total)
     if total.det_total:
         det += f"（最低的 2 秒只有 {r.det_min}%，低于 50% 的 2 秒有 {r.det_low} 次）"
-    sent = pct(total.sent_on, total.sent)
+    sent = writes = "-"
     if total.sent:
-        sent += f" 的时间在控制云台（mode 不为 0）；完全没控的 2 秒有 {r.sent_zero} 次"
+        sent = (f"尝试写 {total.sent} 帧，mode!=0 占 {pct(total.sent_on, total.sent)}；"
+                f"mode 全为 0 的周期有 {r.sent_zero} 次")
+        known = total.host_full + total.short_writes + total.zero_bytes + total.exceptions
+        writes = (f"完整写入 {total.host_full}，非零短写 {total.short_writes}，零字节 {total.zero_bytes}，"
+                  f"异常 {total.exceptions}") if known else ""
+        if known < total.sent:
+            writes += ("，" if known else "") + f"结果未知 {total.sent - known} 帧（旧日志或统计不全）"
+        writes += "；是否超时、电控是否接收或采用均未知"
     fire = f"视觉下令 {total.fires} 次，电控回传打出 {r.shots} 发"
     if total.fires and not r.shots:
         fire += "（电控没回传弹数，或者没装弹）"
@@ -82,7 +89,8 @@ def overview(r: Report, total: Window) -> list[str]:
         ("帧率", f"平均 {total.frames / run:.0f} 帧/秒" if total.frames and run > 0 else "-"),
         ("识别率", det),
         ("角点精修", pct(r.refine_ok, r.refine_total) + (" 成功" if r.refine_total else "")),
-        ("控制云台", sent),
+        ("云台指令", sent),
+        ("主机写入", writes),
         ("模式切换", f"{r.mode_switches} 次"),
         ("开火", fire),
         ("相机卡顿", f"{total.lags} 次（两帧之间隔了 0.1 秒以上，跟踪会重来）"),
@@ -100,7 +108,9 @@ def hints(w: Window, span: float) -> str:
     if w.det_total and w.det_hit < 0.5 * w.det_total:
         out.append("识别率低")
     elif w.det_total and w.sent and w.sent_on < 0.2 * w.sent:
-        out.append("认到了却没控云台")
+        out.append("识别率高但控制请求少")
+    if w.short_writes or w.zero_bytes or w.exceptions:
+        out.append("主机写入异常或不完整")
     if w.frames and w.frames < 40 * span:
         out.append("帧率低")
     if w.lags:
@@ -112,7 +122,7 @@ def timeline(r: Report) -> list[str]:
     """【按时间看】每段一行, 一眼看出哪一段出了问题。"""
     dur = int(r.duration()) + 1
     step = next((s for s in STEPS if dur / s <= 20), STEPS[-1])
-    cols = [("开始", 10), ("帧率", 6), ("识别率", 8), ("控云台", 8), ("开火", 6), ("距离m", 7), ("转速", 6), ("车速", 6)]
+    cols = [("开始", 10), ("帧率", 6), ("识别率", 8), ("mode!=0", 8), ("开火", 6), ("距离m", 7), ("转速", 6), ("车速", 6)]
     lines = [f"【按时间看】（每 {step} 秒一行；转速单位 rad/s，车速单位 m/s）",
              "  " + "".join(pad(name, n) for name, n in cols) + "提示"]
     assert r.first is not None

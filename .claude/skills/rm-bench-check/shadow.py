@@ -46,9 +46,10 @@ def bundle(out, sn, port):
     ], ['cv::imshow(', 'cv::waitKey(', 'gimbal.probe_clock('])
     change('hardware/gimbal/gimbal.cpp', [
         ('#include <chrono>', '#include <chrono>\n#include <cstdio>\n#include <cstdlib>'),
-        ('serial_.write(reinterpret_cast<const uint8_t *>(&sb_tx_data_), sizeof(sb_tx_data_));',
+        ('return serial_.write(reinterpret_cast<const uint8_t *>(&sb_tx_data_), sizeof(sb_tx_data_));',
          '''static auto * capture = std::fopen("shadow.bin", "wbx");
-      if (!capture || std::fwrite(&sb_tx_data_, sizeof(sb_tx_data_), 1, capture) != 1 || std::fflush(capture)) std::abort();'''),
+        if (!capture || std::fwrite(&sb_tx_data_, sizeof(sb_tx_data_), 1, capture) != 1 || std::fflush(capture)) std::abort();
+        return sizeof(sb_tx_data_);'''),
         ('if (serial_.write(reinterpret_cast<const uint8_t *>(&request), sizeof(request)) == sizeof(request)) return;', 'std::abort();'),
         ('const bool v2 = frame.head[1] == 0x54;', 'const bool v2 = frame.head[1] == 0x54; if (!v2) std::abort();'),
     ], ['serial_.write', '::write('])

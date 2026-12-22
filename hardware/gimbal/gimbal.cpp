@@ -131,11 +131,6 @@ namespace io
     {
       // TX_MODE_WATCH
       static uint8_t last_mode = 255;
-      static auto last_report = std::chrono::steady_clock::now();
-      static int cnt_total = 0, cnt_ctrl = 0;
-
-      cnt_total++;
-      if (sb_tx_data_.mode != 0) cnt_ctrl++;
 
       // mode 跳变时立刻打一条, 这是最有价值的信号
       if (sb_tx_data_.mode != last_mode)
@@ -148,29 +143,36 @@ namespace io
           sb_tx_data_.yaw * 57.2958f, sb_tx_data_.pitch * 57.2958f, p[0], p[sizeof(sb_tx_data_) - 1]);
         last_mode = sb_tx_data_.mode;
       }
-
-      // 每 2 秒报一次占比, 用来判断"识别是否稳定"
-      auto now = std::chrono::steady_clock::now();
-      if (now - last_report > std::chrono::seconds(2))
-      {
-        last_report = now;
-        double pct = cnt_total ? 100.0 * cnt_ctrl / cnt_total : 0.0;
-        if (cnt_ctrl == 0)
-          tools::logger()->warn("[Gimbal] 近2秒发出 {} 帧, mode 全为 0 -> 视觉没锁定目标, 云台不会动", cnt_total);
-        else
-          tools::logger()->info("[Gimbal] 近2秒发出 {} 帧, 其中 mode!=0 占 {:.0f}% ({} 帧)", cnt_total, pct, cnt_ctrl);
-        cnt_total = cnt_ctrl = 0;
-      }
     }
 
     try
     {
       std::lock_guard<std::mutex> lock(serial_write_mutex_);
-      serial_.write(reinterpret_cast<const uint8_t *>(&sb_tx_data_), sizeof(sb_tx_data_));
+      if (sb_tx_data_.mode != 0) ++control_attempts_;
+      writes_.record(sizeof(sb_tx_data_), [&] {
+        return serial_.write(reinterpret_cast<const uint8_t *>(&sb_tx_data_), sizeof(sb_tx_data_));
+      });
     }
     catch (const std::exception & e)
     {
       tools::logger()->warn("[Gimbal] Failed to write serial: {}", e.what());
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    if (writes_.attempts && now - last_report_ > std::chrono::seconds(2))
+    {
+      last_report_ = now;
+      const auto pct = 100.0 * control_attempts_ / writes_.attempts;
+      const auto report = fmt::format(
+        "[Gimbal] 本周期尝试写 {} 帧, mode!=0 占 {:.0f}% ({} 帧), 主机完整写入 {}, 非零短写 {}, "
+        "零字节 {}, 异常 {} (是否超时未知), 电控是否接收未知",
+        writes_.attempts, pct, control_attempts_, writes_.host_full, writes_.short_writes, writes_.zero, writes_.exceptions);
+      if (!control_attempts_ || writes_.host_full != writes_.attempts)
+        tools::logger()->warn("{}", report);
+      else
+        tools::logger()->info("{}", report);
+      writes_ = {};
+      control_attempts_ = 0;
     }
   }
   void Gimbal::probe_clock()

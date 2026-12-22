@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 只借用本机已有、已关机的 spvision。Docker 不拉镜像、不联网、不映射设备。
 set -eu
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --safety ) ]]; then echo 'usage: lima.sh [--safety]' >&2; exit 2; fi
 test -f .claude/skills/rm-vision-doctor/simulate.sh
 status() { limactl list spvision --format '{{.Status}}' </dev/null; }
 if [ "$(status)" != Stopped ]; then echo 'spvision 不存在或正在使用，未操作' >&2; exit 1; fi
@@ -26,5 +27,5 @@ limactl shell --workdir / spvision docker run --rm --pull=never --network none \
   --entrypoint /bin/bash sp_vision_build:22.04 -ec '
     bash docker/make-daheng-stub.sh
     export OpenVINO_DIR=/usr/lib/cmake/openvino2024.6.0
-    bash .claude/skills/rm-vision-doctor/simulate.sh
-  ' </dev/null 2>&1
+    bash .claude/skills/rm-vision-doctor/simulate.sh "$@"
+  ' bash "$@" </dev/null 2>&1

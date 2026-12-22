@@ -17,6 +17,14 @@ cat >> CMakeLists.txt <<'EOF'
 
 add_executable(rm_sim .claude/skills/rm-vision-doctor/Simulate.cpp)
 target_link_libraries(rm_sim ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
+add_executable(testPlannerState devTools/testPlannerState.cpp)
+target_link_libraries(testPlannerState ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
+add_test(NAME PlannerState COMMAND testPlannerState)
+add_executable(testPublication devTools/testPublication.cpp)
+target_compile_options(testPublication PRIVATE -UNDEBUG)
+target_link_libraries(testPublication pthread)
+add_test(NAME Publication COMMAND testPublication)
+set_tests_properties(Publication PROPERTIES TIMEOUT 20)
 add_executable(rm_board .claude/skills/rm-vision-qa/BoardCheck.cpp)
 add_executable(testPreviewValidation devTools/testPreviewValidation.cpp)
 foreach(t rm_board testPreviewValidation)
@@ -25,7 +33,7 @@ endforeach()
 EOF
 sed -n '/^enable_testing()/,$p' .claude/skills/rm-time-check/CMakeLists.txt >> CMakeLists.txt
 cmake -S . -B build -DWITH_RERUN=OFF -DUSE_TENSORRT=OFF
-cmake --build build -j3 --target rm_sim rm_board testPreviewValidation calibrate_input \
+cmake --build build -j3 --target rm_sim rm_board testPreviewValidation testPlannerState testPublication calibrate_input \
     test{CameraClock,CameraTiming,ClockSync,GimbalFrameParser,PoseHistory,FrameTiming}
 cd build
 ctest --output-on-failure --no-tests=error
@@ -33,3 +41,5 @@ ctest --output-on-failure --no-tests=error
 ./testPreviewValidation
 timeout 45 python3 -B ../devTools/testPreview.py
 timeout 120 python3 -B ../.claude/skills/rm-vision-doctor/virtual.py
+# 单独给出安全检查的退出状态，不把已复现的问题计作回归通过。
+if [[ ${1:-} == --safety ]]; then ./testPlannerState --safety; fi

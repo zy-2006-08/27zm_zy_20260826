@@ -13,7 +13,9 @@ description: 自瞄统一体检。Mac 上先离线自测、Linux 仿真，再按
 
 1. Mac，Python ≥3.9：`D=.claude/skills/rm-vision-doctor`，`python3 -B "$D/doctor.py" offline`。跑时间、台架、QA 的合成测试，在临时目录验证打包和隔离补丁。任一出错先定位，不得绕开保护。若有匹配电控仓库和编译工具，按相邻 `rm-bench-check/SKILL.md` 做**无主机参数**的 `python3 -B .claude/skills/rm-bench-check/run.py`，记录固件版本和阻塞项，不能当作板上固件一致。
 2. 要看仿真，记录本次视觉 `git rev-parse --short HEAD` 和工作树差异。用有依赖的本地 Linux 隔离环境，禁网、不映射设备、仓库只读；没有环境就报未测，不擅自安装或连接小电脑。用现有 `spvision` 时先确认已停止，再用 `bash "$D/lima.sh" >"$LOG"`（`LOG` 为新的绝对路径），它会停机并验证。已有合适 Linux 容器内可直接从视觉根目录 `bash .claude/skills/rm-vision-doctor/simulate.sh >"$LOG" 2>&1`。失败先看日志，不能拿旧结果替代。模拟用的 SDK 桩只许用于隔离软件测试。
-3. 成功后 Mac 从根目录 `python3 -B "$D/doctor.py" replay "$LOG" "$NEW_HTML" --commit "$REV"`（`NEW_HTML` 是不存在的 HTML 文件，`REV` 是仿真时记录的版本）。给用户可直接双击的本地路径。确认能播放、暂停、跳转。先说发现的问题，再说覆盖范围和未测项。
+3. 检查 Linux 日志中的 `PlannerState` 是否通过。这是独立的合成样本回归，检查角度单位、换目标、重新建轨和保护等待，不是执行机构实测。成功后 Mac 从根目录 `python3 -B "$D/doctor.py" replay "$LOG" "$NEW_HTML" --commit "$REV"`（`NEW_HTML` 是不存在的 HTML 文件，`REV` 是仿真时记录的版本）。给用户可直接双击的本地路径。确认能播放、暂停、跳转。先说发现的问题，再说覆盖范围和未测项。
+
+**离线安全专项**：从根目录运行 `bash "$D/lima.sh" --safety`（隔离 Linux 内用 `bash "$D/simulate.sh" --safety`）。常规 CTest 里的 `Publication` 用双线程和内存标记检查更新与提交顺序，不测串口耗时。400 帧仿真后，`--safety` 另查重复观测、确认时间、乱序及同轨失效时的减速历史。专项有 `FAIL` 会返回非零，不能把前面的 CTest 通过或 `RM_END zero_tx` 当成专项通过。未带参数时不执行专项。
 
 **解读**：50 Hz、8 秒是输入时轴，不是实测速度。真实 YOLO 只对少量绘制图作推理，统计有框图数，不是召回率。回放主体是已知角点 → 真实 PnP / 跟踪 / 新鲜度判断 / 规划，每帧一次。姿态固定，投影和反算用同一份 `AutoAim.yaml`。不含真实传感器时延、生产线程、发包、执行器或物理运动。不能由低误差断定手眼准确，不能把规划角当作电机实测或串口最终角度。
 

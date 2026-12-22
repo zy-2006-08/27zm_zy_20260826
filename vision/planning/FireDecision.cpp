@@ -4,7 +4,7 @@
 
 namespace auto_aim
 {
-  bool Planner::check_fire(const Target & target, double gimbal_yaw, double command_yaw)
+  bool Planner::check_fire(const Target & target, double gimbal_yaw, double command_yaw, bool outpost_ready)
   {
     const auto armor_xyza = target.armor_xyza_list();
     Eigen::Vector4d target_armor_xyza;
@@ -56,6 +56,10 @@ namespace auto_aim
 
     // ★2026-09-28 开火迟滞: 换板 / 丢目标一段时间后, 锁存状态作废, 重新走"进入窗口 + 确认"。
     const auto fire_now_t = now();
+    // 预测会推进目标时间，但不会产生新的相机观测。
+    const auto measured = target.last_measurement();
+    const bool fresh_measurement = measured > last_measurement_ && measured <= fire_now_t;
+    if (fresh_measurement) last_measurement_ = measured;
     const bool armor_switched =
       std::abs(tools::limit_rad(target_yaw - fire_last_armor_yaw_)) > 30. / 57.3;
     const bool target_lost = tools::delta_time(fire_now_t, fire_last_call_t_) > 0.1;
@@ -218,11 +222,9 @@ namespace auto_aim
     if (low_speed && fire_spent_) debug_fire_gate_ |= 16;   // 16 本块板已用完
     if (cmd_gimbal_far) suggest_fire = false;
 
-    if (!outpost_ready_) suggest_fire = 0;
+    if (!outpost_ready) suggest_fire = false;
 
-    // 进窗确认: 低速(逐块追板)时, 要求连续在窗口内 fire_confirm_time_ 才开火,
-    // 滤掉换板时云台"甩过"装甲板的那一瞬间(即"哒 ... 哒哒哒"里单独那一发)。
-    // 高速反陀螺时云台基本不动、板自己扫过窗口, 扫过时间本来就只有十几 ms, 不做确认。
+    // 两档都要有新观测才能完成确认，低速还需满足持续时间。
     if (fire_now_t < fire_block_until_t_)
       suggest_fire = false;
     if (braking) suggest_fire = false;
@@ -241,19 +243,22 @@ namespace auto_aim
       if (std::abs(control_delta_angle - center) > half) suggest_fire = false;
     }
 
-    if (!suggest_fire)
+    if (!suggest_fire || measured < last_measurement_ || measured > fire_now_t)
     {
       fire_latched_ = false;
       fire_cand_ = false;
     }
-    else if (!fire_latched_)
+    else if (!fire_latched_ && fresh_measurement)
     {
       if (!fire_cand_)
       {
         fire_cand_ = true;
         fire_cand_start_t_ = fire_now_t;
+        fire_cand_measurement_ = measured;
       }
-      if (!low_speed || tools::delta_time(fire_now_t, fire_cand_start_t_) >= fire_confirm_time_)
+      // 新观测和实际等待都得满足要求；单帧重读不能完成确认。
+      else if (!low_speed || (tools::delta_time(fire_now_t, fire_cand_start_t_) >= fire_confirm_time_ &&
+                              tools::delta_time(measured, fire_cand_measurement_) >= fire_confirm_time_))
       {
         fire_started_t_ = fire_now_t;
         fire_latched_ = true;

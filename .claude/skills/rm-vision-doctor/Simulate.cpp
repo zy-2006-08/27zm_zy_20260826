@@ -1,4 +1,5 @@
 #include <fstream>
+#include <iostream>
 #include <regex>
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
@@ -41,6 +42,7 @@ int main(int argc, char ** argv)
   const auto project = [&](const Eigen::Vector4d & p) {
     return center(solver.reproject_armor(p.head<3>(), p[3], ArmorType::small, ArmorName::three));
   };
+  std::uint64_t original_track = 0;
   for (int i = 0; i < 400; ++i) {
     const auto t = start + i * 20ms;
     const double phase = std::max(0, i - 60) * 0.04;
@@ -86,6 +88,15 @@ int main(int argc, char ** argv)
     const auto plan_start = Clock::now();
     const auto plan = planner.plan(target, pose.bullet_speed, 0);
     if ((!target && plan.control) || (plan.fire && !plan.control)) return 6;
+    // 短时缺图沿用旧观测；长时缺图先过期，再丢轨，重建时不能沿用旧确认。
+    if (i == 139 && target) original_track = target->track_id();
+    if (i >= 140 && i <= 143 && (!target || target->track_id() != original_track ||
+        target->last_measurement() != start + (i == 143 ? 143 : 139) * 20ms)) return 8;
+    if (i == 243 && (!target || target->track_id() != original_track)) return 9;
+    if (i >= 244 && i < 260 && (target || plan.control || plan.fire)) return 10;
+    if (i == 244 && targets.empty()) return 11;
+    if (i == 259 && (!targets.empty() || tracker.state() != "lost")) return 12;
+    if (i == 260 && (!target || target->track_id() == original_track || plan.fire)) return 13;
     if (plan.control) {
       for (float value : {plan.yaw, plan.yaw_vel, plan.yaw_acc, plan.pitch, plan.pitch_vel, plan.pitch_acc})
         if (!std::isfinite(value)) return 7;
@@ -101,6 +112,7 @@ int main(int argc, char ** argv)
     log << '\n';
   }
   log.close();
+  std::cout << "PASS short gap, stale cutoff, lost track and independent reacquisition\n";
   timings.close();
   return log.fail() || timings.fail() ? 5 : 0;
 }

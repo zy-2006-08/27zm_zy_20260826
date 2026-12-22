@@ -5,11 +5,55 @@
 
 namespace auto_aim
 {
+  void Planner::begin_track(std::uint64_t id)
+  {
+    // 同轨短暂失效只撤销确认，不丢弃尚在时间窗内的减速证据。
+    if (id != track_id_)
+    {
+      track_id_ = id;
+      last_measurement_ = {};
+      fire_spent_ = false;
+      fire_speed_hist_.clear();
+      fire_decel_hist_.clear();
+    }
+    invalidated_ = false;
+    fire_latched_ = fire_cand_ = false;
+    spin_select_init_ = spin_select_high_ = spin_high_prev_ = false;
+    last_spin_seen_t_ = {};
+    yaw_switch_state_init_ = false;
+    obs_fit_last_id_ = -1;
+    obs_fit_shift_f_.setZero();
+    obs_fit_dv_f_.setZero();
+    trans_accel_hist_.clear();
+
+    // 不取消尚未到期的换板、急刹保护；保留上次实际规划的水平指令供限幅。
+    // TinyMPC 会沿用上一次迭代，换轨时只清迭代量，不动模型、权重和约束。
+    for (auto * solver : {yaw_solver_, pitch_solver_})
+    {
+      auto & w = *solver->work;
+      w.q.setZero();
+      w.r.setZero();
+      w.p.setZero();
+      w.g.setZero();
+      w.y.setZero();
+      w.v.setZero();
+      w.z.setZero();
+      w.vnew.setZero();
+      w.znew.setZero();
+    }
+  }
+
   // 只预测这份副本，不改跟踪线程的目标。没有目标时不输出控制指令。
   Plan Planner::plan(std::optional<Target> observation, double bullet_speed, double gimbal_yaw)
   {
-    if (!observation) return {false};
+    if (!observation)
+    {
+      invalidate_track();
+      return {false};
+    }
     Target & target = *observation;
+    const bool restarting = invalidated_ || target.track_id() != track_id_;
+    if (restarting) begin_track(target.track_id());
     const bool fast = std::abs(target.ekf_x()[7]) > decision_speed_;
     const double delay = fast ? high_speed_delay_time_ : low_speed_delay_time_;
     if (fast) tools::logger()->warn("std::abs(target->ekf_x()[7]) > {}", decision_speed_);
@@ -52,6 +96,7 @@ namespace auto_aim
     catch (const std::exception & e)
     {
       tools::logger()->warn("Unsolvable target {:.2f}", bullet_speed);
+      invalidate_track();
       return {false};
     }
 
@@ -60,13 +105,15 @@ namespace auto_aim
     aim_point(target, bullet_speed);
     fire_lock_armor_id_ = selected_spin_armor_;
     follow_target(plan, target, yaw_pitch);
-    check_outpost(plan, target);
+    const bool outpost_ready = check_outpost(plan, target);
 
     // 只把判定时刻再往后推；距离表区间外仍按原斜率外推，结果不低于零。
     const double k = (min_dist - shoot_latency_near_dist_) / (shoot_latency_far_dist_ - shoot_latency_near_dist_);
     const double shoot_delay = std::max(0.0, shoot_latency_near_ + k * (shoot_latency_far_ - shoot_latency_near_));
     target.predict(fire_extra_delay_ + shoot_delay);
-    plan.fire = check_fire(target, gimbal_yaw / 57.3 - yaw_offset_, tools::limit_rad(plan.yaw - yaw_offset_));
+    plan.fire = check_fire(target, gimbal_yaw / 57.3 - yaw_offset_,
+                           tools::limit_rad(plan.yaw - yaw_offset_), outpost_ready);
+    if (restarting) plan.fire = false;
     if (spin_high_settle_time_ > 0.0 && spin_high_now &&
         tools::delta_time(spin_now_t, spin_high_since_) < spin_high_settle_time_)
       plan.fire = false;
@@ -83,7 +130,7 @@ namespace auto_aim
         plan.fire = false;
     }
 
-    plan.target_yaw = (aim_target_yaw + yaw_offset_) * 57.3;
+    plan.target_yaw = aim_target_yaw + yaw_offset_;
 
     return plan;
   }

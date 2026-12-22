@@ -1,0 +1,183 @@
+#include "vision/planning/AimPlanner.hpp"
+#include "src/FrameTiming.hpp"
+#include "tools/math_tools.hpp"
+
+#include <cmath>
+#include <iostream>
+#include <yaml-cpp/yaml.h>
+
+using namespace auto_aim;
+using namespace std::chrono_literals;
+
+int main(int argc, char ** argv)
+{
+  if (argc > 2 || (argc == 2 && std::string(argv[1]) != "--safety")) return 2;
+  using Clock = std::chrono::steady_clock;
+  const auto start = Clock::time_point{} + 10s;
+  const std::string config = "../configs/AutoAim.yaml";
+  const double yaw = YAML::LoadFile(config)["yaw_offset"].as<double>();
+  int failures = 0;
+  auto check = [&](bool ok, const char * name) {
+    std::cout << (ok ? "PASS " : "FAIL ") << name << '\n';
+    if (!ok) ++failures;
+  };
+  auto observation = [](ArmorName name) {
+    Armor a(10, 0.99f, {1, 1, 50, 20}, {{1, 1}, {51, 1}, {51, 21}, {1, 21}});
+    a.name = name;
+    a.priority = ArmorPriority::third;
+    a.xyz_in_world = {4.5, 0., .3};
+    a.ypr_in_world.setZero();
+    a.ypd_in_world = tools::xyz2ypd(a.xyz_in_world);
+    return a;
+  };
+  auto make_target = [&](ArmorName name) {
+    return Target(observation(name), start, .23, name == ArmorName::outpost ? 3 : 4, Eigen::VectorXd::Ones(11));
+  };
+  auto refresh = [&](Target t, int ms) {
+    t.predict(start + std::chrono::milliseconds(ms));
+    t.update(observation(t.name));
+    return t;
+  };
+  auto sample = [&](Planner & p, const std::optional<Target> & t, int ms) {
+    p.clock_override = start + std::chrono::milliseconds(ms);
+    return p.plan(t, 24.4, yaw);
+  };
+  const Target first = make_target(ArmorName::three);
+  const Target other = make_target(ArmorName::four);
+  // 单独运行安全判据，失败要返回非零，不能把复现风险算成通过。
+  if (argc == 2)
+  {
+    Planner repeated(config);
+    bool requested = false;
+    for (int ms = 0; ms <= 60; ms += 5)
+      requested |= sample(repeated, first, ms).fire;
+    check(!requested, "one unchanged observation cannot complete confirmation");
+
+    auto predicted = first;
+    predicted.predict(start + 65ms);
+    check(!sample(repeated, predicted, 65).fire, "prediction alone is not a new measurement");
+    const auto early = refresh(first, 10);
+    check(!sample(repeated, early, 70).fire && !sample(repeated, early, 75).fire,
+          "wall time cannot replace measurement span");
+    check(sample(repeated, refresh(first, 80), 80).fire, "fresh evidence can complete confirmation");
+    check(!sample(repeated, early, 85).fire, "out-of-order measurement cancels confirmation");
+
+    Planner delayed(config);
+    sample(delayed, first, 55);
+    check(!sample(delayed, refresh(first, 60), 60).fire, "measurement span cannot replace wall time");
+    delayed.invalidate_track();
+    sample(delayed, refresh(first, 60), 65);
+    check(!sample(delayed, refresh(first, 120), 120).fire, "replayed sample cannot restart confirmation");
+
+    Planner continuous(config), interrupted(config);
+    auto moving = first;
+    moving.shift_center(0, 0, 1., 0);
+    sample(continuous, moving, 0);
+    sample(interrupted, moving, 0);
+    interrupted.invalidate_track();
+    const auto stopped = refresh(first, 40);
+    const auto normal = sample(continuous, stopped, 40);
+    const auto resumed = sample(interrupted, stopped, 40);
+    check(normal.control && resumed.control && moving.track_id() == stopped.track_id() &&
+          (continuous.debug_fire_gate_ & 8), "control case detects deceleration on the same track");
+    check((interrupted.debug_fire_gate_ & 8) != 0, "brief invalidation preserves pending brake evidence");
+    check(!resumed.fire, "no request on first call after invalidation");
+    Planner replaced(config);
+    sample(replaced, moving, 0);
+    replaced.invalidate_track();
+    sample(replaced, refresh(other, 40), 40);
+    check(!(replaced.debug_fire_gate_ & 8), "a different track cannot inherit speed samples");
+    return failures ? 1 : 0;
+  }
+  Planner p(config);
+  const auto initial = sample(p, first, 0);
+  check(initial.control && !initial.fire, "first observation requires confirmation");
+  check(std::abs(initial.target_yaw * 57.3 - yaw) < 1e-5, "target yaw converted to degrees exactly once");
+  const auto fresh = refresh(first, 60);
+  check(fresh.track_id() == first.track_id() && fresh.last_measurement() == start + 60ms &&
+        sample(p, fresh, 60).fire, "same track with a new measurement retains confirmation");
+  check(!sample(p, other, 65).fire, "different target cannot inherit latch");
+  check(!sample(p, first, 90).fire, "switch back cannot reuse confirmation");
+  check(!sample(p, other, 120).fire, "two partial confirmations cannot combine");
+  check(sample(p, refresh(other, 180), 180).fire, "uninterrupted observation confirms independently");
+  check(!sample(p, make_target(ArmorName::four), 185).fire, "same label rebuilt is a new track");
+
+  Planner partial(config);
+  sample(partial, first, 0);
+  sample(partial, other, 35);
+  check(!sample(partial, other, 60).fire, "confirmation clock starts with the new track");
+
+  Planner gap(config);
+  sample(gap, first, 0);
+  check(sample(gap, fresh, 60).fire, "gap test starts confirmed");
+  const auto absent = sample(gap, std::nullopt, 65);
+  check(!absent.control && !absent.fire && !sample(gap, refresh(first, 70), 70).fire, "missing observation invalidates latch");
+
+  Planner timing(config);
+  sample(timing, first, 0);
+  check(sample(timing, fresh, 60).fire, "timestamp test starts confirmed");
+  const auto invalidated = start + 65ms;
+  auto timed_sample = [&](const Target & t, int ms) {
+    const auto now = start + std::chrono::milliseconds(ms);
+    if (!frame_timing::usable(now, t.last_measurement(), now, invalidated))
+      return sample(timing, std::nullopt, ms);
+    return sample(timing, t, ms);
+  };
+  const auto boundary = timed_sample(refresh(first, 65), 66);
+  const auto future = timed_sample(refresh(first, 80), 70);
+  check(!boundary.control && !boundary.fire && !future.control && !future.fire,
+        "invalidated and future observations rejected");
+  const auto recovered = timed_sample(refresh(first, 80), 81);
+  check(recovered.control && !recovered.fire, "fresh recovery does not reuse confirmation");
+
+  Planner alternating(config);
+  bool isolated = true;
+  for (int i = 0; i < 40; ++i) {
+    const auto plan = sample(alternating, refresh(i % 2 ? first : other, 5 * i + 5), 5 * i + 5);
+    isolated &= plan.control && !plan.fire;
+  }
+  check(isolated, "40 alternating fresh observations never share confirmation");
+
+  Planner tower(config);
+  const Target pending = make_target(ArmorName::outpost);
+  sample(tower, pending, 0);
+  check(!sample(tower, pending, 60).fire, "unready outpost remains inhibited");
+  check(!sample(tower, first, 65).fire, "switch from outpost requires new confirmation");
+  check(sample(tower, refresh(first, 125), 125).fire, "outpost state does not leak into normal track");
+  tower.invalidate_track();
+  check(!sample(tower, refresh(first, 130), 130).fire, "discarded command invalidates confirmation");
+
+  Planner reference(config);
+  auto high = make_target(ArmorName::four);
+  high.shift_center(-2., 0., 0., 0.);
+  sample(p, high, 188);
+  const auto cold = sample(reference, first, 190);
+  const auto switched = sample(p, first, 190);
+  check(cold.control && switched.control && cold.pitch == switched.pitch &&
+        cold.pitch_vel == switched.pitch_vel && cold.pitch_acc == switched.pitch_acc,
+        "pitch solver does not inherit old iterations");
+
+  Planner brake(config);
+  auto moving = make_target(ArmorName::three);
+  moving.shift_center(0, 0, 1., 0);
+  sample(brake, moving, 0);
+  moving.shift_center(0, 0, -1., 0);
+  sample(brake, moving, 40);
+  check((brake.debug_fire_gate_ & 8) != 0, "brake hold established");
+  sample(brake, first, 45);
+  check(!sample(brake, first, 110).fire && (brake.debug_fire_gate_ & 8),
+        "new track cannot cancel an active brake hold");
+
+  Planner settling(config);
+  sample(settling, first, 0);
+  auto turned = observation(ArmorName::four);
+  turned.ypr_in_world[0] = -0.7;
+  const Target changed(turned, start + 5ms, .23, 4, Eigen::VectorXd::Ones(11));
+  sample(settling, changed, 5);
+  check((settling.debug_fire_gate_ & 4) != 0, "switch hold established");
+  settling.invalidate_track();
+  const auto held = sample(settling, changed, 65);
+  check(held.control && !held.fire && (settling.debug_fire_gate_ & 4),
+        "invalidation cannot cancel an active switch hold");
+  return failures ? 1 : 0;
+}

@@ -10,6 +10,7 @@
 //#include <xxx> 是"系统/第三方库"，#include "xxx" 是"本工程自己的文件"。
 
 #include "FrameTiming.hpp"
+#include "TargetPublication.hpp"
 #include "tools/crc.hpp"
 #include "RobotDebug.hpp"
 #include "hardware/camera.hpp"                       // 第 9 行：相机驱动，负责从大恒相机取图
@@ -106,7 +107,7 @@ int main(int argc, char * argv[])
   // 容量为 1 只保证读到最新值，不保证这个值还新鲜。
   tools::ThreadSafeQueue<std::optional<auto_aim::Target>, true> target_queue(1);
   target_queue.push(std::nullopt);
-  std::atomic<frame_timing::Time> invalidated{frame_timing::Time{}};
+  TargetPublication<> publication;
 
   // 反向信箱只传已完成的调试快照。先放空值，首帧绘图不用等规划线程。
   tools::ThreadSafeQueue<std::optional<Eigen::Vector4d>, true> debug_aim_queue(1);
@@ -134,18 +135,23 @@ int main(int argc, char * argv[])
     auto t0 = std::chrono::steady_clock::now();  // 调试曲线横轴的时间零点。
     auto next_probe = t0;
     auto next_clock_log = t0 + 2s;
+    frame_timing::Time last_invalidation{};
     uint16_t last_bullet_count = 0;              //记住上一轮的子弹计数，用来检测"是不是刚打出去一发"
 
     while (!quit)
     {
       auto target = target_queue.front();  // 只读不弹出，同一观测可能用多轮。
+      // 单格信箱可能跳过中间的空帧，不能因此跳过失效通知。
+      const auto invalidation = publication.invalidated();
+      if (invalidation != last_invalidation) planner.invalidate_track();
+      last_invalidation = invalidation;
       const auto gs = gimbal.state();
       const auto usable = [&] {
         if (!target) return false;
         const auto latest = gimbal.state();
         const auto now = frame_timing::Clock::now();
         return (!mapped || (latest.mapped_pose_at && frame_timing::fresh(now, *latest.mapped_pose_at))) &&
-          frame_timing::usable(now, target->last_measurement(), latest.received_at, invalidated.load());
+          publication.usable(*target, now, latest.received_at);
       };
       if (!usable()) target.reset();
 
@@ -207,16 +213,18 @@ int main(int argc, char * argv[])
       if (plan.control && (-plan.pitch < PITCH_MIN_RAD || -plan.pitch > PITCH_MAX_RAD))
         tools::logger()->warn("[pitch] 越界被限幅: 请求 {:.2f} deg, 实发 {:.2f} deg", -plan.pitch * 57.2958f, tx_pitch * 57.2958f);
 
-      // 计算或日志也可能阻塞。发送前复查，不能把过期结果发成 mode 1/2。
-      if (plan.control && !usable())
+      // 有效结果从复查到同步写返回都与换轨/失效互斥。无控制包不占发布锁。
+      const auto send = [&] {
+        gimbal.sb_send(plan.control, plan.fire, plan.yaw, plan.yaw_vel, plan.yaw_acc, tx_pitch, tx_pitch_vel, tx_pitch_acc, tx, ty, name);
+      };
+      if (plan.control && !publication.commit(usable, send))
       {
+        planner.invalidate_track();
         plan = {};
         tx_pitch = tx_pitch_vel = tx_pitch_acc = 0;
         target.reset();
       }
-      // 发串口。这是整个视觉程序唯一的输出。
-      // 注意: 末尾 tx / ty / name 是原有的(已被电控协议忽略的)参数, 与 tx_pitch 无关。
-      gimbal.sb_send(plan.control, plan.fire, plan.yaw, plan.yaw_vel, plan.yaw_acc, tx_pitch, tx_pitch_vel, tx_pitch_acc, tx, ty, name);
+      if (!plan.control) send();
       if (plan.control)
         debug_aim_queue.push(planner.debug_xyza);
       else
@@ -336,7 +344,7 @@ int main(int argc, char * argv[])
     const auto aligned = frame_timing::Clock::now();
     if (!pose || !frame_timing::fresh(aligned, t))
     {
-      invalidated.store(aligned);
+      publication.invalidate(aligned);
       target_queue.push(std::nullopt);
       ++dropped;
       if (aligned - last_timing_log >= 2s)
@@ -375,6 +383,8 @@ int main(int argc, char * argv[])
     auto armors = yolo.detect(img);            //识别装甲板。返回 std::list<Armor> —— 这一帧找到的所有装甲板的链表。
 
     auto targets = tracker.track(armors, t);
+    // 在绘图和日志前通知规划线程，发送前复查时拒绝上一条轨迹的结果。
+    publication.track(targets.empty() ? 0 : targets.front().track_id());
     const auto tracked = frame_timing::Clock::now();
     if (tracked - last_timing_log >= 2s)
     {

@@ -196,24 +196,17 @@ namespace auto_aim
     }
   }
 
-  void Planner::check_outpost(Plan & plan, const Target & target)
+  bool Planner::check_outpost(Plan & plan, const Target & target)
   {
-    if (target.name == ArmorName::outpost)
-    {
-      // 原判据看垂直速度和更新次数，不是固定的等待时间。
-      outpost_ready_ = !(target.ekf_x()(5) > 0.09 || target.update_count_ < 500);
+    if (target.name != ArmorName::outpost) return true;
+    // 只看当前目标；原判据看垂直速度和更新次数，不是固定等待时间。
+    if (target.ekf_x()(5) <= 0.09 && target.update_count_ >= 500) return true;
 
-      if (!outpost_ready_)
-      {
-        const auto fallback = outpost_aim(target, 100000);
-        plan.yaw = fallback(0);
-        plan.yaw_vel = 0;
-        plan.yaw_acc = 0;
-
-        plan.pitch = fallback(1);
-        plan.pitch_vel = 0;
-        plan.pitch_acc = 0;
-      }
-    }
+    const auto fallback = outpost_aim(target, 100000);
+    plan.yaw = fallback(0);
+    plan.yaw_vel = plan.yaw_acc = 0;
+    plan.pitch = fallback(1);
+    plan.pitch_vel = plan.pitch_acc = 0;
+    return false;
   }
 }

@@ -24,7 +24,7 @@ namespace auto_aim
   {
     bool control;
     bool fire;
-    float target_yaw;
+    float target_yaw;  // 与 target_pitch 一样使用弧度，只有画图时换成度。
     float target_pitch;
     float yaw;
     float yaw_vel;
@@ -48,8 +48,12 @@ namespace auto_aim
     }
 
     Plan plan(std::optional<Target> target, double bullet_speed, double gimbal_yaw);
+    void invalidate_track() { invalidated_ = true; }
 
     private:
+    std::uint64_t track_id_ = 0;
+    bool invalidated_ = false;
+    void begin_track(std::uint64_t id);
     void update_spin_select(const Target & target);
     bool is_high_spin(const Target & target);
     void correct_translation(Target & target, double flight_time);
@@ -58,8 +62,8 @@ namespace auto_aim
     Trajectory make_trajectory(Target target, double yaw0, double bullet_speed);
     Plan solve_mpc(const Trajectory & trajectory, double yaw0);
     void follow_target(Plan & plan, const Target & target, const Eigen::Vector2d & yaw_pitch);
-    void check_outpost(Plan & plan, const Target & target);
-    bool check_fire(const Target & target, double gimbal_yaw, double command_yaw);
+    bool check_outpost(Plan & plan, const Target & target);
+    bool check_fire(const Target & target, double gimbal_yaw, double command_yaw, bool outpost_ready);
 
     double yaw_offset_;
     double pitch_offset_;
@@ -73,12 +77,14 @@ namespace auto_aim
     double aim_target_yaw;
     // 开火迟滞 + 进窗确认(yaml fire_exit_scale / fire_confirm_time, 均可缺省)
     double fire_exit_scale_ = 1.0;    // 开火后窗口放宽倍数, 1.0 = 无迟滞(原行为)
-    double fire_confirm_time_ = 0.0;  // s, 低速时进窗后需保持多久才开火, 0 = 不确认(原行为)
+    double fire_confirm_time_ = 0.0;  // s，低速确认时间；即使为零也需要第二次观测。
     double fire_max_duration_ = 0.0;   // s, 低速一次开火最长持续时间, 0 = 不限制
     double fire_switch_settle_time_ = 0.0;  // s, 低速换板后等待云台到新板中心
     bool fire_latched_ = false;
     bool fire_cand_ = false;
     std::chrono::steady_clock::time_point fire_cand_start_t_{};
+    std::chrono::steady_clock::time_point fire_cand_measurement_{};
+    std::chrono::steady_clock::time_point last_measurement_{};
     std::chrono::steady_clock::time_point fire_last_call_t_{};
     double fire_last_armor_yaw_ = 0.0;
     std::chrono::steady_clock::time_point fire_block_until_t_{};
@@ -199,8 +205,6 @@ namespace auto_aim
 
     void setup_yaw_solver(const std::string & config_path);
     void setup_pitch_solver(const std::string & config_path);
-
-    bool outpost_ready_ = true;
   };
 
 }  // namespace auto_aim

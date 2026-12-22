@@ -2,7 +2,9 @@
 #define AUTO_AIM__TARGET_HPP
 
 #include <Eigen/Dense>
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <queue>
 #include <string>
@@ -50,6 +52,8 @@ namespace auto_aim
     std::vector<ObsSample> obs_hist;  // 按时间顺序, 只留最近 0.5s
     std::chrono::steady_clock::time_point last_obs_t() const { return t_; }
     std::chrono::steady_clock::time_point last_measurement() const { return last_update_t_; }
+    // 一次建轨一个编号。预测和跨线程复制保留编号，同车号重新建轨也会换号。
+    std::uint64_t track_id() const { return track_id_; }
     // 车中心整体平移 (dx, dy), 速度加 (dvx, dvy); 只动 x/y
     void shift_center(double dx, double dy, double dvx, double dvy);
     void update(const Armor & armor);
@@ -88,6 +92,8 @@ namespace auto_aim
     int update_count_;
 
     private:
+    inline static std::atomic<std::uint64_t> next_track_id_{1};
+    std::uint64_t track_id_ = next_track_id_.fetch_add(1, std::memory_order_relaxed);
     int armor_num_;
     int switch_count_;
 

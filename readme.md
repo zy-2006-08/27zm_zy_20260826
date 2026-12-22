@@ -19,7 +19,7 @@
 | [DetectionTest.yaml](configs/DetectionTest.yaml) | `detect_test` 默认识别测试。 |
 | [Detection2027.yaml](configs/Detection2027.yaml) | `detect_test -y` 手动指定的 2027 类别对照测试。 |
 
-- `AutoAim.yaml` 仍是旧板调车配置（`laser_mode: true`），不是比赛配置。`laser_mode` 不是硬件禁发开关。
+- `AutoAim.yaml` 是旧板调车配置，不是比赛配置。规划器只有一条计算路径，仍能产生开火请求；调试时必须物理断能。旧版配置不能和新版程序混用。
 - 海康使用 `AutoAim.yaml` 时，每次打开和重连都请求 `camera_fps: 120`。没有该键则保留设备当前帧率，大恒忽略此键。设置失败会告警并继续取图；`ResultingFrameRate` 是设备估算值，不是算法实际 FPS。不写相机永久用户集。
 - Jetson 编译支持 TensorRT 不代表实际启用。默认 `auto` 需要该机适用的 `assets/yolov8_fp16.engine`，缺文件会回退到 OpenVINO。引擎不进 Git，换设备后重新验证；以启动日志 `TensorRT (GPU)` 为准。
 - `configs/Detection2027.yaml`：只做新规则的**类别对照**。先停掉其它占用相机的程序，再从仓库根目录执行 `cd build && ./detect_test -y ../configs/Detection2027.yaml`。不用接电控，终端每 50 帧打印累计命中和当前类别，Ctrl+C 退出。实机主程序会在开串口前拒绝此配置。
@@ -64,7 +64,18 @@ V2 在 CRC 前增加电控读取陀螺仪的时间 `pose_time_us`（32 位微秒
 | `target.cpp` | [vision/tracking/TargetMotion.cpp](vision/tracking/TargetMotion.cpp) | 估计目标的位置、速度和转动状态 |
 | `planner.cpp` | [vision/planning/AimPlanner.cpp](vision/planning/AimPlanner.cpp) | 根据目标状态计算云台指令和开火决策 |
 
-同名的 `.hpp` 和 `.cpp` 是一对，类似单片机项目里的 `.h` 和 `.c`。看有哪些函数先看 `.hpp`，看怎么算再看 `.cpp`。文件改名后，代码里的类名仍是 `YOLO`、`Tracker`、`Target`、`Planner` 等。
+`.hpp` 类似单片机项目里的 `.h`。`Planner` 的函数声明集中在 [AimPlanner.hpp](vision/planning/AimPlanner.hpp)，实现按工作分开，就像一个模块有多个 `.c` 文件。
+
+**看规划器先读 [AimPlanner.cpp](vision/planning/AimPlanner.cpp) 的 `plan()`**。主程序和仿真都只调用它。要查细节，再按问题打开对应文件：
+
+| 想弄明白什么 | 打开 `vision/planning/` 下的文件 |
+| --- | --- |
+| 启动时读了哪些参数 | [PlannerConfig.cpp](vision/planning/PlannerConfig.cpp) |
+| 怎样利用最近的观测修正平移预测 | [TranslationPrediction.cpp](vision/planning/TranslationPrediction.cpp) |
+| 选哪块板，瞄准点在哪里 | [AimPoint.cpp](vision/planning/AimPoint.cpp) |
+| 怎样从一串预测位置算出两轴指令 | [GimbalMpc.cpp](vision/planning/GimbalMpc.cpp) |
+| 换板时为什么限制转动，前哨站未稳定时怎么处理 | [GimbalFollow.cpp](vision/planning/GimbalFollow.cpp) |
+| 哪些条件允许或阻止开火请求 | [FireDecision.cpp](vision/planning/FireDecision.cpp)，最后的高速稳定等待在 `plan()` |
 
 模型实现都在 [vision/detection/models/](vision/detection/models/)。`AutoAim.yaml` 当前选择 `yolov8`，看 `YoloV8.cpp`；配置名 `yolo7` 对应 `YoloV8Variant.cpp`，它是调整角点排序的 v8 变体，不是 YOLOv7。
 

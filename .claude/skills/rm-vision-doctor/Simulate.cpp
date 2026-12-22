@@ -84,7 +84,12 @@ int main(int argc, char ** argv)
     } else log << "\t\t";
     planner.clock_override = t;
     const auto plan_start = Clock::now();
-    const auto plan = planner.plan(target, pose.bullet_speed, 0, Planner::ShootStrategy::rbSuppressiveFire);
+    const auto plan = planner.plan(target, pose.bullet_speed, 0);
+    if ((!target && plan.control) || (plan.fire && !plan.control)) return 6;
+    if (plan.control) {
+      for (float value : {plan.yaw, plan.yaw_vel, plan.yaw_acc, plan.pitch, plan.pitch_vel, plan.pitch_acc})
+        if (!std::isfinite(value)) return 7;
+    }
     const auto plan_time = Clock::now() - plan_start;
     const auto ns = [](Clock::duration d) { return std::chrono::duration_cast<std::chrono::nanoseconds>(d).count(); };
     timings << ns(sim_solve_time) << '\t' << ns(track_time) << '\t' << (target ? ns(plan_time) : 0) << '\n';

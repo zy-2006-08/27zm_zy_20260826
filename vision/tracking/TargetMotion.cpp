@@ -385,7 +385,7 @@ namespace auto_aim
       // 但 EKF 稳定跟踪时 md_list[last_id] 通常只有 0~2, 永远进不了那个窗口。
       //
       // 【实测证据】瞄旋转的四块装甲板, 1820 帧里 last_id 切换 0 次, 恒为 0。
-      // 后果是 planning/AimPlanner.cpp:711-715 的 rbaim() 永远瞄 armor_xyza_list[0],
+      // 后果是 planning/AimPoint.cpp 的 aim_point() 永远瞄 armor_xyza_list[0],
       // 那块板转到车背面时红框就飞出去 —— 即"reprojection 很不正常"。
       // 同时 EKF 被迫用 yaw 状态去拟合一块实际在移动的板, vyaw 被拽得乱跳
       // (实测 min=-3.26 max=+6.81, 匀速陀螺不该跨零点)。

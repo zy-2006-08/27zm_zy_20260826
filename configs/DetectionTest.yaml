@@ -48,7 +48,7 @@ max_armor_ratio: 5  # 装甲板宽高比上限
 max_side_ratio: 1.5  # 两根灯条的长度比上限
 max_rectangular_error: 25  # 灯条与连线偏离直角的上限（°）
 
-# 以下为跟踪、解算和规划参数留档。画框测试不做三维解算。
+# 以下是跟踪、解算和旧规划参数留档，画框测试不用。不能作为当前主程序的配置。
 enemy_color: "blue"  # 跟踪敌色
 min_detect_count: 5  # 连续检测确认帧数
 max_temp_lost_count: 11  # 普通目标允许暂时丢失的帧数
@@ -96,8 +96,8 @@ low_speed_delay_time: 0.015  # 低速延迟（s）
 small_armor_tolerance: 0.12  # 小装甲板
 big_armor_tolerance: 0.22  # 大装甲板
 tower_and_base_armor_tolerance_: 0.10  # 前哨站和基地
-fire_thresh: 0.003  # 其他规划路径的角误差阈值（rad），启动时必读
-gimbal_control_delay: 0.08  # 非激光模式开火预测扣除的云台控制延迟（s）
+fire_thresh: 0.003  # 旧规划器的角误差阈值（rad）
+gimbal_control_delay: 0.08  # 旧规划器的云台控制延迟（s）
 tower_pitch_prediction_time: 0.05  # 前哨站俯仰预测时间（s）
 
 # 旧发射参数｜当前不读取，不能用 auto_fire 停火。

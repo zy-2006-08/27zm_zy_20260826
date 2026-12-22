@@ -2,9 +2,11 @@
 #define AUTO_AIM__PLANNER_HPP
 
 #include <Eigen/Dense>
+#include <algorithm>
+#include <chrono>
 #include <deque>
-#include <list>
 #include <optional>
+#include <string>
 
 #include "vision/tracking/TargetMotion.hpp"
 #include "tinympc/tiny_api.hpp"
@@ -35,15 +37,7 @@ namespace auto_aim
   class Planner
   {
     public:
-    enum ShootStrategy
-    {                     //开火策略
-      Dynamics,           //动力学
-      rbSuppressiveFire,  // RobotMain 当前使用的策略
-      rbHero,             //英雄
-      SB                  //哨兵
-    };
     Eigen::Vector4d debug_xyza;
-    double aim_target_yaw;
     Planner(const std::string & config_path);
 
     // 回放用: 设了 clock_override 就用它当"现在", 否则用系统时钟。车上从不设置 -> 行为不变。
@@ -53,69 +47,30 @@ namespace auto_aim
       return clock_override ? *clock_override : std::chrono::steady_clock::now();
     }
 
-    Plan plan(Target target, double bullet_speed);
-    inline Plan plan(std::optional<Target> target, double bullet_speed, double gimbal_yaw = 0, ShootStrategy strategy = Dynamics)
-    {
-      if (!target.has_value()) return {false};
-
-      double delay_time = std::abs(target->ekf_x()[7]) > decision_speed_ ? high_speed_delay_time_ : low_speed_delay_time_;
-
-      if (std::abs(target->ekf_x()[7]) > decision_speed_) tools::logger()->warn("std::abs(target->ekf_x()[7]) > {}", decision_speed_);
-
-      auto future = now() + std::chrono::microseconds(int(delay_time * 1e6));
-
-      target->predict(future);
-
-      switch (strategy)
-      {
-        case Dynamics:
-          return plan(*target, bullet_speed);
-        case rbSuppressiveFire:
-          return rbplan(*target, bullet_speed, gimbal_yaw);
-        case rbHero:
-          return rbHeroplan(*target, bullet_speed, gimbal_yaw);
-        case SB:
-          return sbplan(*target, bullet_speed, gimbal_yaw);
-        default:
-          return {false};  // 未知策略和无目标一样，不输出控制指令。
-      }
-    }
-    Plan rbplan(Target target, double bullet_speed, double gimbal_yaw);
-
-    // ★2026-10-03 快慢打法判定统一入口。标准不变: |转速| >= 90 deg/s(1.57 rad/s) 走高速反陀螺。
-    //   但判定用的不是 EKF 瞬时转速, 而是它的低通值(时间常数 spin_select_tau_, yaml spin_select_tau, 秒)。
-    //   【原因】日志 2026-10-03_08-58-31: 靶车真实 1.2~1.4 rad/s, EKF 每次换板冲到 2.5~3.0 持续约 0.3s,
-    //   这 0.3s 走了高速打法、低速开火逻辑全部失效 -> 慢速没瞄到中心就开火。
-    //   tau=0 时等价于原行为(直接用瞬时值)。只影响"走哪套打法", 不改 EKF、不改瞄准预测。
-    bool is_high_spin(const Target & target);
-    // 每次 rbplan 入口调用一次, 更新低通值。
-    void update_spin_select(const Target & target);
-    Plan sbplan(Target target, double bullet_speed, double gimbal_yaw);
-    bool rbShoot(Target target, double gimbal_yaw, bool tower_fixed_pitch = false);
-    Plan rbHeroplan(Target target, double bullet_speed, double gimbal_yaw);
+    Plan plan(std::optional<Target> target, double bullet_speed, double gimbal_yaw);
 
     private:
-    bool is_far = false;
+    void update_spin_select(const Target & target);
+    bool is_high_spin(const Target & target);
+    void correct_translation(Target & target, double flight_time);
+    Eigen::Vector2d aim_point(const Target & target, double bullet_speed);
+    Eigen::Vector2d outpost_aim(const Target & target, double bullet_speed);
+    Trajectory make_trajectory(Target target, double yaw0, double bullet_speed);
+    Plan solve_mpc(const Trajectory & trajectory, double yaw0);
+    void follow_target(Plan & plan, const Target & target, const Eigen::Vector2d & yaw_pitch);
+    void check_outpost(Plan & plan, const Target & target);
+    bool check_fire(const Target & target, double gimbal_yaw, double command_yaw);
+
     double yaw_offset_;
     double pitch_offset_;
-    double far_pitch_offset_;
-    double fire_thresh_;
-    double target_dist_error_, target_h_error_;
+    double target_dist_error_;
     double low_speed_delay_time_, high_speed_delay_time_, decision_speed_;
     double small_armor_tolerance, big_armor_tolerance;
     double tower_and_base_armor_tolerance_;
-    double gimbal_control_delay;
-    double tower_pitch_prediction_time_;
     double leaving_angle_;  // 反陀螺: 当前板转过正对位置多少度后切到下一块(rad), 读 yaml leaving_angle
 
-    // 激光模拟弹丸模式(yaml laser_mode, 缺省 false)。
-    // 激光飞行时间为 0、走直线: 不预测 fly_time、不做重力补偿,
-    // 开火判定用 +laser_latency_ 代替 -gimbal_control_delay。
-    bool laser_mode_ = false;
-    int laser_pitch_mode_ = 0;  // 0=直线, 1=真实弹道, 2=直线+固定pitch_offset
-    double laser_latency_ = 0.0;  // s, 图像曝光/传输 + 串口 + 电控中断的总延迟
-    double laser_aim_lead_ = 0.0;  // s, 激光模式低速追板时瞄准点前移时间, 抵消云台跟随滞后
-
+    double fire_extra_delay_;  // s，历史附加量，不是实测链路延迟
+    double aim_target_yaw;
     // 开火迟滞 + 进窗确认(yaml fire_exit_scale / fire_confirm_time, 均可缺省)
     double fire_exit_scale_ = 1.0;    // 开火后窗口放宽倍数, 1.0 = 无迟滞(原行为)
     double fire_confirm_time_ = 0.0;  // s, 低速时进窗后需保持多久才开火, 0 = 不确认(原行为)
@@ -130,16 +85,14 @@ namespace auto_aim
     std::chrono::steady_clock::time_point fire_started_t_{};
     bool fire_spent_ = false;          // 低速: 本块板已开过一次火, 换板/丢目标前不再开火
     double fire_center_ratio_ = 1.0;   // 低速起火窗口相对开火窗口的比例, 1.0 = 不收窄
-    double shoot_latency_ = 0.0;              // s, 电控收到开火 -> 弹丸出膛 的机械延迟
-    bool shoot_latency_by_dist_ = false;      // true = shoot_latency 按距离两点线性插值
     double shoot_latency_near_ = 0.0, shoot_latency_far_ = 0.0;            // s
     double shoot_latency_near_dist_ = 2.0, shoot_latency_far_dist_ = 4.0;  // m
     double high_spin_armor_tolerance_ = 0.0;  // m, 高速反陀螺小板开火窗口宽度, 0 = 沿用 small_armor_tolerance
     double high_spin_armor_tolerance_slow_ = 0.0;  // m, 高速分支慢端(<= vyaw_slow)窗口, 0 = 不插值
     double high_spin_window_vyaw_slow_ = 3.0;      // rad/s, 这个转速及以下用宽窗口
     double high_spin_window_vyaw_fast_ = 7.0;      // rad/s, 这个转速及以上用 high_spin_armor_tolerance
-    int rbaim_high_spin_best_id_ = -1;        // rbaim() 高速分支本次选中的瞄准板(每次调用都会覆盖)
-    int fire_lock_armor_id_ = -1;             // 本周期云台真正在等的那块板, rbShoot 高速开火判定锁定它
+    int selected_spin_armor_ = -1;        // aim_point() 高速分支本次选中的瞄准板(每次调用都会覆盖)
+    int fire_lock_armor_id_ = -1;             // 本周期云台真正在等的那块板, check_fire 高速开火判定锁定它
     double low_speed_coming_angle_ = 60.0 / 57.3;   // 低速: 板还差多少度转正就开始追它
     double low_speed_leaving_angle_ = 20.0 / 57.3;  // 低速: 板转过正对多少度就放弃、换下一块
 
@@ -180,23 +133,17 @@ namespace auto_aim
     double high_spin_left_shift_ = 0.0;              // m, 高速+往左平移时开火窗口往右挪多少(正 = 落点右移), 0 = 关
     double high_spin_left_shift_min_speed_ = 0.5;    // m/s, 往左的横向车速低于它不挪(原地小陀螺不变)
     std::chrono::steady_clock::time_point last_spin_seen_t_{};
-    // ★2026-10-07 平移开火窗口 / 急刹不开火 (yaml, 0 = 关)
-    double trans_armor_tolerance_ = 0.0;  // m, 平移时开火窗口宽度(板面左右), 0 = 沿用 small_armor_tolerance
     double trans_fire_speed_ = 0.3;       // m/s, 车速超过它算平移
     double fire_brake_decel_ = 0.0;       // m/s^2, 50ms 内减速超过它算急刹, 0 = 关
     double fire_brake_hold_ = 0.15;       // s, 急刹后多久不开火
     std::chrono::steady_clock::time_point fire_brake_until_t_{};
     std::deque<std::pair<std::chrono::steady_clock::time_point, double>> fire_speed_hist_;
-    // ★2026-10-07 减速不开火 / 平移开火判断用云台提前角 (yaml, 0 = 关)
     double fire_decel_ratio_ = 0.0;    // 车速在窗口内掉了这个比例就不开火, 0 = 关
     double fire_decel_window_ = 0.1;   // s
     std::deque<std::pair<std::chrono::steady_clock::time_point, double>> fire_decel_hist_;
-    double fire_gimbal_lead_ = 0.0;    // s, 平移时开火判断用云台这么久之后的角度, 0 = 关
     double fire_cmd_gimbal_tol_ = 0.0; // rad, 平移时按指令判窗口 + 云台离指令小于它才开火, 0 = 关
-    double fire_cmd_yaw_ = 0.0;        // rbplan 本周期的 yaw 指令(已减 yaw_offset), 给 rbShoot 用
     double fire_trans_aim_tol_ = 0.0;  // rad, 平移时 |指令-板预测| 门限, 0 = 关(用原窗口)
     double fire_trans_hold_scale_ = 1.25;  // 开火中门限放宽倍数
-    bool fire_cmd_yaw_valid_ = false;
     // ★2026-10-07 平移加速度补偿 (yaml trans_accel_gain, 0 = 关)
     double trans_accel_gain_ = 0.0;
     double trans_accel_window_ = 0.1;      // s, 速度差分窗口
@@ -225,7 +172,7 @@ namespace auto_aim
     Eigen::Vector2d debug_trans_accel_ = Eigen::Vector2d::Zero();  // 本周期用的加速度(回放/日志用)
     bool debug_obs_fit_used_ = false;
     bool debug_obs_fit_raw_ok_ = false;
-    int debug_fire_gate_ = 0;           // rbShoot 每道门: 1 不在窗口 2 云台离指令远 4 换板等待 8 急刹 16 已用完
+    int debug_fire_gate_ = 0;           // check_fire 每道门: 1 不在窗口 2 云台离指令远 4 换板等待 8 急刹 16 已用完
     double debug_fire_win_deg_ = 0.0;   // 开火窗口半宽(度)
     double debug_fire_delta_deg_ = 0.0; // 判开火用的角度差(度)
     double debug_fire_dgim_deg_ = 0.0;  // 指令离云台(度)
@@ -235,38 +182,25 @@ namespace auto_aim
     double debug_fire_pface_deg_ = 0.0;     // 本周期走的是平移开火判断
     Eigen::Vector2d debug_obs_fit_raw_ = Eigen::Vector2d::Zero();
     Eigen::Vector2d debug_obs_fit_applied_ = Eigen::Vector2d::Zero();
+    private:
     double fire_raw_speed_ = 0.0;       // 观测拟合修正前 EKF 车速, 给急刹判断用
     bool fire_raw_speed_valid_ = false;
 
-    private:
-    bool fire_gimbal_init_ = false;
-    double fire_last_gimbal_yaw_ = 0.0;
-    std::chrono::steady_clock::time_point fire_last_gimbal_t_{};
     bool yaw_switch_state_init_ = false;
     bool yaw_catching_up_ = false;     // 换板后正在按 step_limit 追原始瞄准角
     bool last_switch_signal_ = false;  // 上一周期有换板信号(允许错开 1 周期)
     double last_raw_yaw_ = 0.0;        // 上一周期限幅前的原始瞄准角
-    double last_aim_armor_yaw_ = 0.0;  // 上一周期 rbaim 瞄准板朝向
+    double last_aim_armor_yaw_ = 0.0;  // 上一周期 aim_point 瞄准板朝向
     int last_target_id_ = -1;
     int last_update_count_ = 0;
 
     TinySolver * yaw_solver_;
     TinySolver * pitch_solver_;
 
-    int last_selected_idx = -1;
-    Eigen::Vector3d last_selected_xyz = Eigen::Vector3d::Zero();
-
     void setup_yaw_solver(const std::string & config_path);
     void setup_pitch_solver(const std::string & config_path);
 
-    Eigen::Matrix<double, 2, 1> aim(const Target & target, double bullet_speed);
-    Eigen::Matrix<double, 2, 1> rbaim(const Target & target, double bullet_speed);
-    Eigen::Matrix<double, 2, 1> heroaim(const Target & target, double bullet_speed, double gimbal_yaw);
-    Trajectory get_trajectory(Target target, double yaw0, double bullet_speed);
-    Trajectory rbget_trajectory(Target target, double yaw0, double bullet_speed);
-
-    std::chrono::steady_clock::time_point outpost_z_stable_start_time_;
-    bool outpost_is_make = true;
+    bool outpost_ready_ = true;
   };
 
 }  // namespace auto_aim

@@ -13,7 +13,7 @@ namespace tools
   //
   // fly_time 为什么重要：子弹飞过去要时间，这期间敌方车还在动，所以必须打提前量——
   // 用 EKF 预测 fly_time 之后目标在哪，再朝那里开火。飞行时间算错，提前量就错。
-  // 调用处见 vision/planning/AimPlanner.cpp 中的 tools::Trajectory。
+  // 调用处见 vision/planning/AimPlanner.cpp 及 AimPoint.cpp 中的 tools::Trajectory。
   // ============================================================================
 
   // 重力加速度。不是课本的 9.8，是按本地纬度/海拔修正过的值。

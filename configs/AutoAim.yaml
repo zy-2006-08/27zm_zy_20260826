@@ -1,13 +1,7 @@
 # 实机自瞄｜旧板配置，仅本车海康 3500 μs、120 帧/秒与配套 V2 电控实测，换车需重测。
-# 安全：上真弹前必须关闭激光模式。旧 auto_fire 参数不能停火，开火由规划器判定。
-# 部分参数即使当前分支不用，启动时仍须读取，请勿删键或注释掉。
+# 安全：调车配置仍能产生开火请求，不提供硬件禁发保护；调试时必须物理断能。
 
-# 一、激光模拟与时间同步
-laser_mode: true
-laser_pitch_mode: 1  # 俯仰模式：0 直线，1 弹道（仍预测飞行时间），2 直线加俯仰修正
-laser_latency: 0.030  # 激光模式开火预测延迟（s），还会加上出膛延迟
-laser_aim_lead: 0.05  # 直线模式的瞄准提前量（s），模式 1 不用
-
+# 一、时间同步
 # mapped 用双时钟映射，失锁丢帧；改为 receipt 并重启才切换到收包时间。
 time_source: mapped
 mapped_pose_offset_ms: 4.125  # 相对曝光中点的姿态偏移（ms），正数查更晚的 IMU 时刻；仅横向实测
@@ -85,13 +79,10 @@ max_temp_lost_count: 11  # 普通目标允许暂时丢失的帧数
 outpost_max_temp_lost_count: 75  # 前哨站允许暂时丢失的帧数
 
 # 五、瞄准与转速分档
-# 瞄准修正｜固定偏差先核对标定。角度用度，距离和高度用米。
+# 瞄准修正｜固定偏差先核对标定。角度用度，距离用米。
 yaw_offset: -0.45  # 水平角修正
 pitch_offset: 1.2  # 俯仰角修正
-far_pitch_offset: 1.2  # is_far 分支的俯仰角修正
 target_dist_error: 0.0  # 距离修正
-target_h_error: 0.4  # 高度修正
-comming_angle: 60  # 旧进板角字段；当前低速追板读取 low_speed_coming_angle
 leaving_angle: 20  # 离板角，也是未单配低速离板角时的默认值
 
 # 按转速选择额外预测延迟。两项都为 0 也不会取消弹丸飞行时间。
@@ -123,17 +114,14 @@ low_speed_yaw_vel_limit_deg: 60  # 水平速度前馈上限（°/s），0 不限
 small_armor_tolerance: 0.05  # 小装甲板
 big_armor_tolerance: 0.22  # 大装甲板
 tower_and_base_armor_tolerance_: 0.10  # 前哨站和基地
-fire_thresh: 0.003  # 其他规划路径的角误差阈值（rad），启动时必读
-gimbal_control_delay: 0.02  # 非激光模式开火预测扣除的云台控制延迟（s）
-tower_pitch_prediction_time: 0.3  # 前哨站俯仰预测时间（s）
 
 # 刚进窗口就退出或换板时误触发，检查退出宽度和等待时间。
 fire_exit_scale: 2.0  # 已开火时窗口放宽倍数，1 关闭迟滞
 fire_confirm_time: 0.05  # 低速连续在窗内的确认时间（s），0 不等待
 fire_switch_settle_time: 0.07  # 低速换板后的稳定等待时间（s）
 
-# 出膛延迟｜近远四项齐全且距离相差超过 0.1 m 时线性插值，区间外外推且不低于 0；否则用固定值。
-shoot_latency: 0.045  # 固定延迟（s）
+fire_extra_delay: 0.030  # 开火判定的历史附加时间（s），不属于相机对时，也不是实测延迟
+# 出膛延迟｜四项必填，距离相差须超过 0.1 m。线性插值，区间外外推且不低于 0。
 shoot_latency_near_dist: 2.0  # 近端距离（m）
 shoot_latency_near: 0.055  # 近端延迟（s）
 shoot_latency_far_dist: 4.0  # 远端距离（m）
@@ -160,8 +148,6 @@ fire_brake_hold: 0.15  # 急刹后暂停开火的时间（s）
 fire_trans_aim_tol_deg: 4.0  # 指令与预测板的角差上限（°）
 fire_cmd_gimbal_tol_deg: 2.0  # 云台与指令的角差上限（°）
 fire_trans_hold_scale: 1.25  # 已开火时角差阈值的放宽倍数
-trans_armor_tolerance: 0.08  # 按板宽判断时的平移窗口下限（m）
-fire_gimbal_lead: 0.03  # 按云台角判断时的外推时间（s），0 关闭
 
 # 平移观测拟合｜起步、加减速预测偏差大时，结合回放核对拟合窗口与修正上限。
 obs_fit_enable: true

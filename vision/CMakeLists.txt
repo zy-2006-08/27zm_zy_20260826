@@ -27,6 +27,12 @@ add_library(auto_aim OBJECT
     tracking/TargetMotion.cpp
     tracking/ArmorTracker.cpp
     planning/AimPlanner.cpp
+    planning/PlannerConfig.cpp
+    planning/TranslationPrediction.cpp
+    planning/AimPoint.cpp
+    planning/GimbalMpc.cpp
+    planning/GimbalFollow.cpp
+    planning/FireDecision.cpp
 )
 
 # AimPlanner 使用随项目携带的第三方 MPC 求解器，保留其原始源码和构建文件。

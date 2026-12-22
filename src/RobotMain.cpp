@@ -150,7 +150,7 @@ int main(int argc, char * argv[])
       if (!usable()) target.reset();
 
       //MPC预测以及+自家火控
-      auto plan = planner.plan(target, gs.bullet_speed, gs.yaw, auto_aim::Planner::ShootStrategy::rbSuppressiveFire);
+      auto plan = planner.plan(target, gs.bullet_speed, gs.yaw);
 
       // 1. 设置默认值
       uint8_t name = 0;

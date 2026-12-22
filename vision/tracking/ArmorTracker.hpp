@@ -45,6 +45,7 @@ namespace auto_aim
     std::string state_;
     Target target_;
     std::chrono::steady_clock::time_point last_timestamp_;
+    bool last_mode_was_zero_ = false;  // 首帧没有上一帧，不触发 0 → 1 切换。
     bool cam_is_switch = false, last_cam_is_short = true;
 
     void state_machine(bool found);

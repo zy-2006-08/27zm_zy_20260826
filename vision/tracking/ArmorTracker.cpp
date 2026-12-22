@@ -184,8 +184,7 @@ namespace auto_aim
 
     bool found = 0;
 
-    static uint8_t last_mode = g.mode;
-    bool mode_switch_0to1 = (last_mode == 0 && g.mode == 1);
+    const bool mode_switch_0to1 = last_mode_was_zero_ && g.mode == 1;
     //按下右键时，mouse为1则跟随上一次的目标，不按则瞄准最近的装甲板
     if (!mode_switch_0to1)
     {
@@ -222,7 +221,7 @@ namespace auto_aim
         }
       }
     }
-    last_mode = g.mode;
+    last_mode_was_zero_ = (g.mode == 0);
     // found = set_target(armors, t);
 
     state_machine(found);

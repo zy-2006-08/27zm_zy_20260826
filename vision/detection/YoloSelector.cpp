@@ -33,7 +33,7 @@ namespace auto_aim
       //   auto     (默认) 编了 TensorRT 且 engine 文件存在 -> TensorRT, 否则 OpenVINO
       //   tensorrt 强制 TensorRT, engine 不在就报错
       //   openvino 强制 OpenVINO (Jetson 上对比/排查用)
-      // 所以同一份 sb_long.yaml: x86 小电脑走 OpenVINO, Jetson 走 TensorRT, 不用改配置。
+      // 所以同一份 AutoAim.yaml: x86 小电脑走 OpenVINO, Jetson 走 TensorRT, 不用改配置。
       const std::string backend = yaml["yolov8_backend"] ? yaml["yolov8_backend"].as<std::string>() : "auto";
 #ifdef TENSOR_RT_MAKE
       const std::string engine =

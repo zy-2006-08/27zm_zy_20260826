@@ -134,7 +134,7 @@ def serve(server, mode, root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=['demo', 'camera', 'handeye'])
-    parser.add_argument('--config', type=Path, default=Path('../configs/calibration.yaml'))
+    parser.add_argument('--config', type=Path, default=Path('../configs/Calibration.yaml'))
     parser.add_argument('--sn')
     parser.add_argument('--serial')
     parser.add_argument('--port', type=int, default=8080)

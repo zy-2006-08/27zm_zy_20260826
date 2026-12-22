@@ -1,0 +1,115 @@
+# 实机装甲板识别测试｜detect_test 默认用传统识别，-y 切换到 YOLO。
+# 本文件的曝光、翻转和标定独立于标定采集配置，对比画面前先核对。
+
+# 海康 MV-CS016-10UC，室内日光灯实测。换安装方向后用 camera_tuning 核对翻转。
+# 相机选择｜同一时间只能有一个程序打开相机。
+# auto 先找海康再找大恒；可指定 hikrobot 或 daheng。序列号留空自动选，填写后必须完整匹配。
+camera_name: "auto"
+camera_sn: ""
+
+# 曝光（μs）与增益（0～1）。海康和大恒增益换算不同，换品牌或光照后用 camera_tuning 复查灯条与拖影。
+exposure_us: 15000
+gain: 0.6
+gamma: 0.7  # 大恒相机 Gamma
+img_gamma: 1  # 图像软件校正指数，1 表示不校正
+vid_pid: "2ba2:4d55"  # USB 厂商与产品标识留档，当前相机选择不读此项
+# 倒装需旋转 180° 时成对切换；只改一个会镜像，可能导致数字识别错误。
+flip: true
+mirror: true
+
+# 识别模型｜切换模型时检查对应权重路径与推理设备。
+yolo_name: yolov8
+yolov8_model_path: ../assets/yolov8.xml
+yolo11_model_path: ../assets/yolo11.xml
+yolov5_model_path: ../assets/yolov5.xml
+classify_model: ../assets/tiny_resnet.onnx  # 数字分类模型
+device: CPU  # 推理设备
+min_confidence: 0.8  # 传统识别与 YOLO 共用的最低置信度
+use_traditional: true  # YOLO 角点精修，不是测试程序的识别模式开关
+
+# 检测区域｜开启后按左上角 x、y 和宽高裁剪（像素），关闭时仍保留坐标供初始化。
+use_roi: false
+roi:
+  x: 420
+  y: 250
+  width: 600
+  height: 600
+
+# 灯条筛选｜背景也被点亮时检查曝光与灰度阈值；灯条漏检时再核对形状限制。
+threshold: 150  # 灰度须大于此值才保留
+max_angle_error: 45  # 偏离竖直的角度上限（°）
+min_lightbar_ratio: 1.5  # 灯条长宽比下限
+max_lightbar_ratio: 20  # 灯条长宽比上限
+min_lightbar_length: 8  # 灯条长度下限（像素）
+
+# 传统识别配对｜两根灯条能否组成装甲板。
+min_armor_ratio: 1  # 装甲板宽高比下限
+max_armor_ratio: 5  # 装甲板宽高比上限
+max_side_ratio: 1.5  # 两根灯条的长度比上限
+max_rectangular_error: 25  # 灯条与连线偏离直角的上限（°）
+
+# 以下为跟踪、解算和规划参数留档。画框测试不做三维解算。
+enemy_color: "blue"  # 跟踪敌色
+min_detect_count: 5  # 连续检测确认帧数
+max_temp_lost_count: 11  # 普通目标允许暂时丢失的帧数
+outpost_max_temp_lost_count: 75  # 前哨站允许暂时丢失的帧数
+
+# 标定留档｜内参与畸变的重投影误差 0.1164 px。
+camera_matrix: [1737.039655225044, 0, 610.8806746255623, 0, 1737.2743775332876, 484.79049617651157, 0, 0, 1]
+distort_coeffs: [-0.04884453537210094, 0.12555422968265023, -0.0012399241853100107, -0.0008682406079784554, 0.008637363052025166]
+# 相机偏角（yaw、pitch、roll）为 -0.60°、-0.35°、-1.53°。
+# 标定板距世界原点水平 3.23 m，相对竖直姿态偏角为 37.61°、3.23°、-0.06°。
+R_camera2gimbal: [0.010630568168778162, -0.005789248980673708, 0.9999267351244534, -0.9995886616740502, -0.02669899594545312, 0.010472395532356843, 0.02663641254167717, -0.9996267544497518, -0.006070693137125566]  # 相机到云台的旋转矩阵（按行排列）
+t_camera2gimbal: [0.115368524404037, -0.047768060813373876, 0.05836069500887165]  # 相机到云台的平移向量（m）
+
+# 串口与姿态｜串口号随插拔顺序变化，打不开会导致云台程序启动失败。
+# 用 ls /dev/ttyACM* 或 ls -l /dev/serial/by-id/ 核对设备，可填固定的 by-id 路径。
+com_port: "/dev/ttyACM0"
+# 上车前核对电控与视觉坐标系：x 沿枪管，z 向上。下列三项依次为 yaw、pitch、roll。
+# 绝对值 1、2、3 选择输入 yaw、pitch、roll，负号反向；串口代码还会先对 pitch 取负。
+gimbal_y1: 1
+gimbal_p2: -3
+gimbal_r3: -2
+R_gimbal2imubody: [-1, 0, 0, 0, -1, 0, 0, 0, 1]  # 云台到 IMU 本体的旋转矩阵（按行排列）
+
+# CAN 通信板｜依次为姿态、弹速、发送报文 ID 和总线接口。
+quaternion_canid: 0x100
+bullet_speed_canid: 0x101
+send_canid: 0xff
+can_interface: "can0"
+
+# 瞄准修正｜角度用度，距离和高度用米。
+yaw_offset: -0.5  # 水平角修正
+pitch_offset: 2  # 俯仰角修正
+far_pitch_offset: 1.2  # is_far 分支的俯仰角修正
+target_dist_error: -0.23  # 距离修正
+target_h_error: 0.28  # 高度修正
+comming_angle: 60  # 旧进板角字段；当前低速追板读取 low_speed_coming_angle
+leaving_angle: 20  # 离板角，也是未单配低速离板角时的默认值
+
+# 按转速选择额外预测延迟。
+decision_speed: 8  # 分界转速（rad/s）
+high_speed_delay_time: 0.030  # 高速延迟（s）
+low_speed_delay_time: 0.015  # 低速延迟（s）
+
+# 规划器开火窗口｜按板面全宽（m）计算，左右各取一半。
+small_armor_tolerance: 0.12  # 小装甲板
+big_armor_tolerance: 0.22  # 大装甲板
+tower_and_base_armor_tolerance_: 0.10  # 前哨站和基地
+fire_thresh: 0.003  # 其他规划路径的角误差阈值（rad），启动时必读
+gimbal_control_delay: 0.08  # 非激光模式开火预测扣除的云台控制延迟（s）
+tower_pitch_prediction_time: 0.05  # 前哨站俯仰预测时间（s）
+
+# 旧发射参数｜当前不读取，不能用 auto_fire 停火。
+first_tolerance: 3  # 近距离角度容差（°）
+second_tolerance: 2  # 远距离角度容差（°）
+judge_distance: 2  # 远近距离分界（m）
+auto_fire: true
+
+# 云台规划（MPC）｜每轴依次为角加速度上限（rad/s²）、角度与角速度权重、控制代价。
+max_yaw_acc: 50
+Q_yaw: [9e6, 0]
+R_yaw: [1]
+max_pitch_acc: 100
+Q_pitch: [9e6,0]
+R_pitch: [1]

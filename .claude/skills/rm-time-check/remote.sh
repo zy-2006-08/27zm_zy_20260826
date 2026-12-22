@@ -34,7 +34,7 @@ else
   [[ $? == 1 ]] || exit 3
 fi
 if [[ $1 != camera && $1 != scene ]]; then
-  port=$(awk -F'"' '/^com_port:/{print $2}' configs/sb_long.yaml)
+  port=$(awk -F'"' '/^com_port:/{print $2}' configs/AutoAim.yaml)
   [[ -c $port && -r $port && -w $port ]] || { echo "串口不可用: $port"; exit 3; }
   command -v fuser >/dev/null
   if fuser "$port"; then echo '串口已被占用'; exit 3; fi

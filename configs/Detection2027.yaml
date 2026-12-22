@@ -1,0 +1,43 @@
+# 2027 装甲板对照测试｜仅限 detect_test -y，仍用旧权重，不可据此推断新板几何或控制云台。
+
+# 模式限制｜必须使用 YOLOv8，关闭旧灯条角点精修。
+rmuc_2027: true
+yolo_name: yolov8
+use_traditional: false  # 必须关闭旧灯条精修
+yolov8_model_path: ../assets/yolov8.xml  # 检测模型
+classify_model: ../assets/tiny_resnet.onnx  # 数字分类模型
+device: CPU  # 推理设备
+min_confidence: 0.8  # 最低置信度
+
+# 检测区域｜启用后按左上角和宽高裁剪（像素）。
+use_roi: false
+roi: {x: 420, y: 250, width: 600, height: 600}
+
+# 检测器初始化所需字段｜沿用常规识别测试的数值，保留完整键名。
+threshold: 150  # 灰度须大于此值才保留
+max_angle_error: 45  # 偏离竖直的角度上限（°）
+min_lightbar_ratio: 1.5  # 灯条长宽比下限
+max_lightbar_ratio: 20  # 灯条长宽比上限
+min_lightbar_length: 8  # 灯条长度下限（像素）
+min_armor_ratio: 1  # 装甲板宽高比下限
+max_armor_ratio: 5  # 装甲板宽高比上限
+max_side_ratio: 1.5  # 两根灯条的长度比上限
+max_rectangular_error: 25  # 灯条与连线偏离直角的上限（°）
+
+# 跟踪计数（帧）
+min_detect_count: 5  # 连续检测确认帧数
+max_temp_lost_count: 11  # 普通目标允许暂时丢失的帧数
+
+# 相机选择｜同一时间只能有一个程序打开相机。
+# auto 先找海康再找大恒；可指定 hikrobot 或 daheng。序列号留空自动选，填写后必须完整匹配。
+camera_name: auto
+camera_sn: ""
+
+# 曝光（μs）与增益（0～1）。海康和大恒增益换算不同，换品牌或光照后用 camera_tuning 复查灯条与拖影。
+exposure_us: 15000
+gain: 0.6
+gamma: 0.7  # 大恒相机 Gamma
+img_gamma: 1  # 图像软件校正指数，1 表示不校正
+# 倒装需旋转 180° 时成对切换；只改一个会镜像，可能导致数字识别错误。
+flip: true
+mirror: true

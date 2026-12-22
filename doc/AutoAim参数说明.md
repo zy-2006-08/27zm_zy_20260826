@@ -1,6 +1,8 @@
-# sb_long.yaml 参数说明
+# AutoAim.yaml 参数说明
 
-这份文件是上场主程序 `rb_auto_aim_debug` 默认读的配置。下面的数值是 2026-10-30 的。
+主程序 `rb_auto_aim_debug` 默认读 [AutoAim.yaml](../configs/AutoAim.yaml)。实车参数、单位和分组以这份配置为准。标定工具默认读 [Calibration.yaml](../configs/Calibration.yaml)，两份文件不会自动同步。
+
+> 以下是 2026-10-30 的调车记录。参数数量、数值、注释标记和验证结果只对应当时的版本，不是当前配置清单。不要按旧标记直接增删参数。
 
 ## 一眼看懂：137 个参数分 5 档
 
@@ -98,7 +100,7 @@
 
 | 参数 | 为什么注释 |
 |---|---|
-| `pattern_cols`、`pattern_rows`、`square_size_mm` | 标定板尺寸，只有标定程序读，它们用的是 calibration.yaml |
+| `pattern_cols`、`pattern_rows`、`square_size_mm` | 标定板尺寸，只有标定程序读，它们用的是 Calibration.yaml |
 | `yolo11_model_path`、`yolov5_model_path` | `yolo_name` 是 yolov8，用不到。换模型时放开对应那行 |
 | `number_classifier`（整段） | 旧识别器已移除。数字分类实际用的是 `classify_model` |
 | `first_tolerance`、`second_tolerance`、`judge_distance`、`auto_fire` | 旧发射模块已移除。**`auto_fire` 改成 false 也不会停火** |
@@ -138,4 +140,4 @@
 ## 怎么恢复
 
 - 放开一行：删掉行首的 `#【未用】`。标了"一起放开"的整组一起放开。
-- 看这次改了哪些行：`git diff configs/sb_long.yaml`
+- 看这次改了哪些行：`git diff configs/AutoAim.yaml`

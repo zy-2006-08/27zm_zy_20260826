@@ -32,7 +32,7 @@ ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes -oC
 python3 -B "$S/run.py" "$HOST"
 ```
 
-脚本从 Mac 当前工作树读取 Git 已跟踪的 `hardware/`、`tools/` 源码及随仓库发布的海康库、指定测试、`src/FrameTiming.hpp` 和 `configs/sb_long.yaml`，外加本目录诊断程序。不会上传 `.git`、录像、模型或个人日志。通过 SSH 在远端新建私有 `/tmp/rm-clock.*` 单独构建，执行目录为其 `build/`。不依赖远端已有仓库、OpenVINO、Rerun 或 TensorRT。需要 Linux x86_64/aarch64、CMake ≥3.16、C++17、OpenCV、Eigen、fmt、spdlog、yaml-cpp、libusb 和相机运行库。当前 `io` 链接两套 SDK；海康需要可用的传输层，大恒须是真实 `gxiapi`。不自动联网下载。
+脚本从 Mac 当前工作树读取 Git 已跟踪的 `hardware/`、`tools/` 源码及随仓库发布的海康库、指定测试、`src/FrameTiming.hpp` 和 `configs/AutoAim.yaml`，外加本目录诊断程序。不会上传 `.git`、录像、模型或个人日志。通过 SSH 在远端新建私有 `/tmp/rm-clock.*` 单独构建，执行目录为其 `build/`。不依赖远端已有仓库、OpenVINO、Rerun 或 TensorRT。需要 Linux x86_64/aarch64、CMake ≥3.16、C++17、OpenCV、Eigen、fmt、spdlog、yaml-cpp、libusb 和相机运行库。当前 `io` 链接两套 SDK；海康需要可用的传输层，大恒须是真实 `gxiapi`。不自动联网下载。
 
 ## 海康高帧率专项（独立，不能默认随对时运行）
 
@@ -64,7 +64,7 @@ python3 -B "$S/run.py" "$HOST"
 ### 如何达到高帧率
 
 - **设备端**：先看 `AcquisitionFrameRateEnable`。开启时改 `AcquisitionFrameRate` 到实测通过的目标，不要关闭限速后盲跑最大值。曝光要短于帧周期，120 FPS 每帧 8333 µs，本机曝光 3500 µs 可用；曝光短不保证读出和传输跟得上。速度只有 480 Mbps 时先排查 USB 3 线、接口和集线器。读回低于预期再查触发、曝光、传感器读出和吞吐限制，勿擅改分辨率、曝光或增益。
-- **程序端**：`configs/sb_long.yaml` 的 `camera_fps: 120` 在海康每次打开和重连时生效，不写永久用户集。未配置时保留设备设置，大恒忽略。检查设置日志和实测值；告警后驱动仍会继续取图。对时、台架及 QA 的相机采集也可能使用这份配置，先说明设置并确认授权。已是 120 时不要为升档测试先降回 30；要测实际检测速度按相邻 `rm-vision-doctor/SKILL.md` 的 TensorRT 专项执行。
+- **程序端**：`configs/AutoAim.yaml` 的 `camera_fps: 120` 在海康每次打开和重连时生效，不写永久用户集。未配置时保留设备设置，大恒忽略。检查设置日志和实测值；告警后驱动仍会继续取图。对时、台架及 QA 的相机采集也可能使用这份配置，先说明设置并确认授权。已是 120 时不要为升档测试先降回 30；要测实际检测速度按相邻 `rm-vision-doctor/SKILL.md` 的 TensorRT 专项执行。
 - **验证链路**：专项退出后会恢复 30。正式启用新档后，须重新验证真实采集、时间映射和下游处理速度。10 Hz 日志、网页预览、显示限流与实际帧率不同；程序处理慢时查图像转换、排队和帧龄，不要把 `--fps` 验收阈值当设帧率。2026-12-21 本机 3500 µs、USB 5 Gbps 的历史实收约 30/60/90/120 FPS，仅作参考，不替代本轮实测。
 
 ## 3. 一次确认后自动跑四项
@@ -76,7 +76,7 @@ python3 -B "$S/run.py" "$HOST"
 python3 -B "$S/run.py" "$HOST" --devices --sn "$SN" --port "$PORT"
 ```
 
-此命令只在临时副本中覆盖 SN 和端口，沿用 `sb_long.yaml` 其它采集参数。串行执行，任何一步失败即停：
+此命令只在临时副本中覆盖 SN 和端口，沿用 `AutoAim.yaml` 其它采集参数。串行执行，任何一步失败即停：
 
 | 步骤 | 内容 | 必看证据 |
 |---|---|---|
@@ -89,7 +89,7 @@ python3 -B "$S/run.py" "$HOST" --devices --sn "$SN" --port "$PORT"
 
 ## 3B. 无棋盘格动态对时（独立授权，不随静态检查启动）
 
-**换车先复测，3 ms 只是对照值。** 更换相机、镜头、IMU、固件、串口、USB 链路、小电脑或曝光/帧率后，不沿用旧的检测结论、日志目录或 `scene.ok`。记录本车设备、固件、曝光、帧率和实际 `camera_gimbal_offset_ms`；检查本车 `sb_long.yaml` 的内参来源。先做第 3 节静态检查，再分别授权预检与横向动态检查。静态检查只能证明时间链路工作，不能证明 3 ms 合适。只换底盘、整套传感器与接线不变时，也只能将上次结果作为起点。
+**换车先复测，3 ms 只是对照值。** 更换相机、镜头、IMU、固件、串口、USB 链路、小电脑或曝光/帧率后，不沿用旧的检测结论、日志目录或 `scene.ok`。记录本车设备、固件、曝光、帧率和实际 `camera_gimbal_offset_ms`；检查本车 `AutoAim.yaml` 的内参来源。先做第 3 节静态检查，再分别授权预检与横向动态检查。静态检查只能证明时间链路工作，不能证明 3 ms 合适。只换底盘、整套传感器与接线不变时，也只能将上次结果作为起点。
 
 本动态采集器限 **MV-CS016-10UC**、1440×1080、连续手动曝光 3500 µs、120 FPS、不翻转、V2 姿态。核对完整 SN、相机读回、串口稳定路径、USB 占用；不符就停，不为凑条件擅改设备。用已有本车内参估算旋转，不验收内参，无需棋盘格或装甲板。
 

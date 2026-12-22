@@ -16,7 +16,7 @@ static auto us(steady_clock::time_point t)
 
 int main()
 {
-  const std::string cfg = "../configs/sb_long.yaml";
+  const std::string cfg = "../configs/AutoAim.yaml";
   auto_aim::YOLO yolo(cfg, false);
   cv::Mat image(1080, 1440, CV_8UC3, cv::Scalar::all(0));
   for (int i = 0; i < 10; ++i) yolo.detect(image);

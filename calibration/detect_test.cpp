@@ -21,8 +21,8 @@
 //  ⚠️ 相机独占：本程序运行时 camera_tuning / test_simple 都开不了相机，反之亦然。
 //     用 Alt+M 启动时 devTools/run_current.sh 会自动清理占用进程。
 //
-//  配置：默认读 ../configs/detect_test.yaml（识别和相机参数）。
-//        不能直接用 calibration.yaml ——
+//  配置：默认读 ../configs/DetectionTest.yaml（识别和相机参数）。
+//        不能直接用 Calibration.yaml ——
 //        它没有 yolo_name/threshold 等识别参数，会抛 YAML TypedBadConversion。
 //
 //  用法：
@@ -100,7 +100,7 @@ constexpr int JPEG_QUALITY = 70;
 
 const std::string keys =
   "{help h usage ?  |                             | 输出命令行参数说明}"
-  "{@config-path c  | ../configs/detect_test.yaml  | yaml配置文件路径 }"
+  "{@config-path c  | ../configs/DetectionTest.yaml  | yaml配置文件路径 }"
   "{yolo y         |                             | 用YOLO识别；不加则用传统CV}"
   "{model m        |                             | 覆盖yaml里的yolo_name：yolov5/yolov8/yolo11/yolo7}";
 
@@ -122,7 +122,7 @@ int main(int argc, char * argv[])
   const bool rmuc_2027 = config["rmuc_2027"] && config["rmuc_2027"].as<bool>();
   if (rmuc_2027 && (use_traditional || (!model_override.empty() && model_override != "yolov8") ||
                     config["yolo_name"].as<std::string>() != "yolov8" || config["use_traditional"].as<bool>())) {
-    tools::logger()->error("2027 验证仅用 YOLOv8，关闭 use_traditional；运行 ./detect_test -y ../configs/detect2027.yaml");
+    tools::logger()->error("2027 验证仅用 YOLOv8，关闭 use_traditional；运行 ./detect_test -y ../configs/Detection2027.yaml");
     return 1;
   }
   if (!model_override.empty()) {

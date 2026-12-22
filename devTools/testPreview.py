@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as tmp:
     build = Path(tmp) / 'build'
     build.mkdir()
     (build / 'calibrate_input').symlink_to(Path('calibrate_input').resolve(strict=True))
-    config = Path('../configs/calibration.yaml').resolve(strict=True)
+    config = Path('../configs/Calibration.yaml').resolve(strict=True)
     original = config.read_bytes()
     cmd = [sys.executable, '-B', str(Path('../calibration/preview.py').resolve()), 'demo',
            '--config', str(config), '--port', '18080']

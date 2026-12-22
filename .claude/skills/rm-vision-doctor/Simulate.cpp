@@ -20,7 +20,7 @@ static cv::Point2f center(const std::vector<cv::Point2f> & points)
 int main(int argc, char ** argv)
 {
   if (argc != 2 || !std::regex_match(argv[1], std::regex("/dev/pts/[0-9]+"))) return 2;
-  const std::string config = "../configs/sb_long.yaml";
+  const std::string config = "../configs/AutoAim.yaml";
   auto yaml = YAML::LoadFile(config);
   yaml["com_port"] = argv[1];
   std::ofstream("virtual.yaml") << yaml;

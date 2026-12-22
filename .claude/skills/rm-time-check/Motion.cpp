@@ -11,7 +11,7 @@ using motion::Clock;
 using motion::us;
 
 static void collect(bool scene) {
-  const char* config = "../configs/sb_long.yaml";
+  const char* config = "../configs/AutoAim.yaml";
   const auto yaml = YAML::LoadFile(config);
   auto k = yaml["camera_matrix"].as<std::vector<double>>();
   auto d = yaml["distort_coeffs"].as<std::vector<double>>();

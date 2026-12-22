@@ -18,7 +18,7 @@ int main(int argc, char ** argv)
   }
 
   tools::Exiter exiter;
-  io::Camera camera("../configs/calibration.yaml");
+  io::Camera camera("../configs/Calibration.yaml");
   if (timing_only) camera.enable_clock_diagnostics();
   cv::Mat img;
   std::chrono::steady_clock::time_point ts, last_log;

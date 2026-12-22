@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 export COPYFILE_DISABLE=1
 skill=.claude/skills/rm-vision-doctor
-[[ -f "$skill/Measure.cpp" && -f configs/sb_long.yaml ]] || exit 2
+[[ -f "$skill/Measure.cpp" && -f configs/AutoAim.yaml ]] || exit 2
 if [[ $# == 4 && $1 == prepare ]]; then
   host=$2 sn=$3 project=$4
   [[ $project =~ ^/home/[a-zA-Z0-9_./-]+$ && $project != *..* ]] || exit 2
@@ -21,7 +21,7 @@ fi
 [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ && $sn =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || exit 2
 ssh_cmd=(ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes -oConnectTimeout=8 -oServerAliveInterval=5 -oServerAliveCountMax=2 "$host")
 if [[ $1 == prepare ]]; then
-  git ls-files -z -- CMakeLists.txt hardware vision tools calibration configs/sb_long.yaml src assets/{tiny_resnet.onnx,yolov8.xml,yolov8.bin} >"$out/list"
+  git ls-files -z -- CMakeLists.txt hardware vision tools calibration configs/AutoAim.yaml src assets/{tiny_resnet.onnx,yolov8.xml,yolov8.bin} >"$out/list"
   tar --no-xattrs -czf "$out/src.tgz" --null -T "$out/list" "$skill/Measure.cpp" "$skill/performance.py"
   temp=$("${ssh_cmd[@]}" 'test "$(uname -m)" = aarch64 && mktemp -d /tmp/rm-trt.XXXXXXXXXX' </dev/null)
   [[ $temp =~ ^/tmp/rm-trt\.[a-zA-Z0-9]{10}$ ]] || exit 3
@@ -33,10 +33,10 @@ cp .claude/skills/rm-vision-doctor/{Measure.cpp,performance.py} .
 for f in yolov8.xml yolov8.bin tiny_resnet.onnx; do cmp "assets/$f" "$2/assets/$f"; done
 cp "$2/assets/yolov8_fp16.engine" assets/
 sha256sum assets/*
-sed -i -E -e 's/^camera_name:.*/camera_name: "hikrobot"/' -e "s/^camera_sn:.*/camera_sn: \"$3\"/" -e '/^yolov8_(backend|engine_path):/d' configs/sb_long.yaml
-grep -Fxq "camera_sn: \"$3\"" configs/sb_long.yaml
-grep -Fxq 'camera_name: "hikrobot"' configs/sb_long.yaml
-printf '\nyolov8_backend: tensorrt\n' >>configs/sb_long.yaml
+sed -i -E -e 's/^camera_name:.*/camera_name: "hikrobot"/' -e "s/^camera_sn:.*/camera_sn: \"$3\"/" -e '/^yolov8_(backend|engine_path):/d' configs/AutoAim.yaml
+grep -Fxq "camera_sn: \"$3\"" configs/AutoAim.yaml
+grep -Fxq 'camera_name: "hikrobot"' configs/AutoAim.yaml
+printf '\nyolov8_backend: tensorrt\n' >>configs/AutoAim.yaml
 python3 -B performance.py instrument
 sed -i -E '/^ +((tracking|planning)\/.*\.cpp|gimbal\/gimbal\.cpp)$/d' vision/CMakeLists.txt hardware/CMakeLists.txt
 cat >>CMakeLists.txt <<'CMAKE'
@@ -50,7 +50,7 @@ cd build
 nm -C rm_trt_probe >symbols
 grep -Fq 'auto_aim::YOLOV8TRT::infer(' symbols
 if grep -E 'io::Gimbal::|serial::Serial::|auto_aim::(Tracker|Planner)::' symbols; then exit 4; fi
-sha256sum rm_trt_probe ../configs/sb_long.yaml ../assets/* >verified.sha
+sha256sum rm_trt_probe ../configs/AutoAim.yaml ../assets/* >verified.sha
 BUILD
   printf '%s %s %s\n' "$host" "$sn" "$temp" >"$out/session"
   echo '准备完成，未打开设备。'

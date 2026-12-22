@@ -23,7 +23,7 @@ python3 -B .claude/skills/rm-time-check/test_check.py
 
 没有已核实的 SSH 主机时先执行 `python3 -B "$S/run.py"`。它本地编译 ARM Debug/Release，检查 V2、大小和 SHA256，跑 `pose_time`，用 Mac clang 编译原电控 `GetReceive_SP`，生成视觉快照与 `shadow.diff`。只提供已确认的 SSH 别名时执行 `python3 -B "$S/run.py" "$HOST"`，包含上述项目，另在小电脑隔离编译原主程序和无界面诊断版、跑对时 6 项软件测试。**两条命令均不打开相机、串口或调试器**。若第 2 步条件已满足，可直接执行第 3 步，避免重复构建。
 
-主机只能用用户确认的 SSH 别名；旧别名 `xiaodiannao` 不作为证据。按相邻 Skill 第 2 节预检主机身份、SSH、磁盘、依赖、USB、占用和稳定串口名。Mac 需 Python 3、clang、GNU Arm 工具链、CMake、Ninja、OpenOCD；小电脑另需 OpenVINO、nlohmann_json 及相邻 Skill 列出的真实 SDK 和依赖。只向该机上传当前工作树 Git 已跟踪的必要源码、两套相机驱动、`sb_long.yaml`、YOLOv8 及数字分类模型和诊断文件。确认模型允许上传。默认 CPU/OpenVINO，不下载依赖，不跑 TensorRT 或 Rerun。不得改 SSH 校验、索要密码私钥、使用 sudo、杀占用进程或覆盖小电脑原工程。未联网、无权限时如实停在已完成的阶段。
+主机只能用用户确认的 SSH 别名；旧别名 `xiaodiannao` 不作为证据。按相邻 Skill 第 2 节预检主机身份、SSH、磁盘、依赖、USB、占用和稳定串口名。Mac 需 Python 3、clang、GNU Arm 工具链、CMake、Ninja、OpenOCD；小电脑另需 OpenVINO、nlohmann_json 及相邻 Skill 列出的真实 SDK 和依赖。只向该机上传当前工作树 Git 已跟踪的必要源码、两套相机驱动、`AutoAim.yaml`、YOLOv8 及数字分类模型和诊断文件。确认模型允许上传。默认 CPU/OpenVINO，不下载依赖，不跑 TensorRT 或 Rerun。不得改 SSH 校验、索要密码私钥、使用 sudo、杀占用进程或覆盖小电脑原工程。未联网、无权限时如实停在已完成的阶段。
 
 ## 2. 现场只集中确认一次，烧录另问
 

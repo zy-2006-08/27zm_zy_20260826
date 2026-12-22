@@ -31,6 +31,6 @@
 - 所有程序**必须先 `cd build` 再跑**，程序内部用 `../configs/xxx.yaml` 相对路径
 - 相机**独占访问**，同一时刻只能一个程序开着；冲突报 `-0x3ec`
 - 源文件增删或改了 `CMakeLists.txt` 后要重新 `cmake -S . -B build`，光 `make` 不够
-- 实机 `src/RobotMain.cpp` 默认读 `configs/sb_long.yaml`，`capture`、`camera_tuning` 默认读
-  `configs/calibration.yaml`，`detect_test` 默认读 `configs/detect_test.yaml`。`configs/tuning_result.yaml` 只是手动转录用的中间结果。
+- 实机 `src/RobotMain.cpp` 默认读 `configs/AutoAim.yaml`，`capture`、`camera_tuning` 默认读
+  `configs/Calibration.yaml`，`detect_test` 默认读 `configs/DetectionTest.yaml`。`configs/tuning_result.yaml` 只是手动转录用的中间结果。
 - 不擅自提交（`git commit`），除非明确要求

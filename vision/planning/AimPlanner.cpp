@@ -30,7 +30,7 @@ namespace auto_aim
     tower_pitch_prediction_time_ = tools::read<double>(yaml, "tower_pitch_prediction_time");
     leaving_angle_ = tools::read<double>(yaml, "leaving_angle") / 57.3;
 
-    // 可选键: 其它 yaml(demo/detect_test) 没有这两项, 不能用 tools::read(缺键直接 exit)。
+    // 可选键: 其它 yaml(demo/DetectionTest) 没有这两项, 不能用 tools::read(缺键直接 exit)。
     laser_mode_ = yaml["laser_mode"] ? yaml["laser_mode"].as<bool>() : false;
     laser_pitch_mode_ = yaml["laser_pitch_mode"] ? yaml["laser_pitch_mode"].as<int>() : 0;
     if (laser_pitch_mode_ < 0 || laser_pitch_mode_ > 2) laser_pitch_mode_ = 0;

@@ -83,7 +83,7 @@ int main(int argc, char ** argv) try
   const double mm = std::stod(argv[3], &end);
   if (argv[3][end] || !std::isfinite(mm) || mm / 1000 <= 0) throw std::invalid_argument("invalid square_mm");
   const auto board = grid(size, mm);
-  const std::string path = "../configs/sb_long.yaml";
+  const std::string path = "../configs/AutoAim.yaml";
   const auto yaml = YAML::LoadFile(path);
   Calibration c;
   auto load = [&](const char * key, auto & matrix) {

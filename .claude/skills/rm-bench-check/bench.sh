@@ -18,7 +18,7 @@ if [[ $1 == build ]]; then
   cmake --build build --target rb_auto_aim_debug -j2
   mv build/rb_auto_aim_debug build/rm_shadow
   mkdir -p build/logs
-  sha256sum build/rm_shadow configs/sb_long.yaml > bench.sha256
+  sha256sum build/rm_shadow configs/AutoAim.yaml > bench.sha256
   cat bench.sha256
   echo RM_BENCH_BUILT
   exit
@@ -33,7 +33,7 @@ if pgrep -x 'rb_auto_aim_deb|rm_shadow|rm_time_check|test_simple|capture|hik_gra
 else
   [[ $? == 1 ]] || exit 3
 fi
-port=$(awk -F'"' '/^com_port:/{print $2}' configs/sb_long.yaml)
+port=$(awk -F'"' '/^com_port:/{print $2}' configs/AutoAim.yaml)
 [[ -c $port && -r $port ]] || exit 3
 if fuser "$port"; then echo '串口占用'; exit 3; fi
 cd build

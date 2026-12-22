@@ -26,7 +26,7 @@ Q=.claude/skills/rm-vision-qa/qa.py
 python3 -B "$Q" prepare "$HOST" --sn "$SN" --port "$PORT" --grid "$COLS" "$ROWS" "$MM" --fps 60
 ```
 
-`D` 为打印的本地会话路径，含版本快照、构建日志、配置和会话 SHA256。检查配置、临时 `overlay` 和 `build.log`；相机 SN 自动选择不等于内外参自动配套。用 `configs/sb_long.yaml` 实际参数，不是 `calibration.yaml`。CPU/OpenVINO 结果不代表 TensorRT。远端仅在专用 `/tmp/rm-qa.*` 下构建；模型和日志按项目保密要求保管。断联先确认任务退出，未经同意不要删除文件。
+`D` 为打印的本地会话路径，含版本快照、构建日志、配置和会话 SHA256。检查配置、临时 `overlay` 和 `build.log`；相机 SN 自动选择不等于内外参自动配套。用 `configs/AutoAim.yaml` 实际参数，不是 `Calibration.yaml`。CPU/OpenVINO 结果不代表 TensorRT。远端仅在专用 `/tmp/rm-qa.*` 下构建；模型和日志按项目保密要求保管。断联先确认任务退出，未经同意不要删除文件。
 
 ## 操作命令（每条分别执行，绝不拼成一串）
 

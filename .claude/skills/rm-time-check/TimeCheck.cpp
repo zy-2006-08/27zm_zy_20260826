@@ -25,7 +25,7 @@ static void run(std::string_view mode, seconds duration)
 {
   const auto start = Clock::now();
   const auto end = start + duration;
-  const std::string config = "../configs/sb_long.yaml";
+  const std::string config = "../configs/AutoAim.yaml";
   std::optional<io::Gimbal> gimbal;
   std::optional<io::Camera> camera;
   if (mode != "camera")

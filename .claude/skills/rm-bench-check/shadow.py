@@ -57,7 +57,7 @@ def bundle(out, sn, port):
         ('::write(fd_, data + bytes_written, length - bytes_written)', '(::abort(), -1)'),
     ], ['O_RDWR', 'O_WRONLY', '::write(fd_'])
     change('tools/plotter.cpp', [('::sendto(socket_, data.c_str(), data.length(), 0, reinterpret_cast<sockaddr *>(&destination_), sizeof(destination_));', 'return;')], ['::sendto('])
-    config = 'configs/sb_long.yaml'
+    config = 'configs/AutoAim.yaml'
     edits = []
     # 串口只读，不能发 V2 对时请求。影子程序明确走收包时间对照组。
     for key, value in [('camera_sn', sn), ('com_port', port), ('time_source', 'receipt')]:

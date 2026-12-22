@@ -1,5 +1,7 @@
 # 自瞄架构图：来源与验证
 
+> 本目录是旧版架构图和当时的浏览器验证记录，图中路径保留原名。当前主程序 `src/RobotMain.cpp` 默认读 [AutoAim.yaml](../../configs/AutoAim.yaml)，标定入口见 [Calibration.yaml](../../configs/Calibration.yaml)。
+
 ## 产物与范围
 
 - 图：`/Users/zy/RM27_zimiao/27zm_zy_20260831/pages/archify-auto-aim/index.html`

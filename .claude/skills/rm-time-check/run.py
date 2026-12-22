@@ -57,7 +57,7 @@ def bundle(path, sn, port, motion=False):
     sources = subprocess.check_output(['git', 'ls-files', 'hardware', 'tools'], text=True).splitlines()
     sources += ['src/FrameTiming.hpp'] + ['devTools/test' + name + '.cpp' for name in
                 ('CameraClock', 'CameraTiming', 'ClockSync', 'GimbalFrameParser', 'PoseHistory', 'FrameTiming')]
-    config = Path('configs/sb_long.yaml').read_text()
+    config = Path('configs/AutoAim.yaml').read_text()
     if motion:
         config, count = re.subn('^camera_name:.*$', 'camera_name: "hikrobot"', config, flags=re.M)
         if count != 1:
@@ -67,7 +67,7 @@ def bundle(path, sn, port, motion=False):
             config, count = re.subn('^' + key + ':.*$', f'{key}: "{value}"', config, flags=re.M)
             if count != 1:
                 raise ValueError('配置项缺失或重复: ' + key)
-    copy = path.parent / 'sb_long.yaml'
+    copy = path.parent / 'AutoAim.yaml'
     copy.write_text(config)
     with tarfile.open(path, 'w:gz') as archive:
         for file in sources:
@@ -79,7 +79,7 @@ def bundle(path, sn, port, motion=False):
                 archive.add(motion_copy(file, path.parent), file)
             else:
                 archive.add(file)
-        archive.add(copy, 'configs/sb_long.yaml')
+        archive.add(copy, 'configs/AutoAim.yaml')
         for name in ('CMakeLists.txt', 'TimeCheck.cpp', 'remote.sh'):
             archive.add(HERE / name, name)
         if motion:

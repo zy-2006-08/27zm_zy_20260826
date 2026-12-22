@@ -28,7 +28,7 @@ logs/
 assets/img_with_q/
 assets/preview/
 
-# The calibration tool rewrites configs/calibration.yaml in place and leaves
+# The calibration tool rewrites configs/Calibration.yaml in place and leaves
 # the previous version behind as a .bak sibling file.
 *.bak
 *.bak-*
@@ -67,7 +67,7 @@ ehthumbs.db
 desktop.ini
 
 # camera_tuning 按 p 键产出的调参结果。每台机器的相机、镜头、现场光照都不同，
-# 这个文件是「当前这台机器的临时记录」，用完就抄进 configs/calibration.yaml，
+# 这个文件是「当前这台机器的临时记录」，用完就抄进 configs/Calibration.yaml，
 # 进版本库只会造成无意义的冲突。
 configs/tuning_result.yaml
 # camera_tuning 按空格键存的快照

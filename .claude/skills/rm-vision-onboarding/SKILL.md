@@ -75,7 +75,7 @@ cv::threshold(gray_img, binary_img, threshold_, 255, cv::THRESH_BINARY);
 
 ### 相机
 
-- 大恒 MER2-160-227U3C，USB `2ba2:4d55`，SN `FDN21050087`（`configs/calibration.yaml` 里另有 4 段注释掉的备用相机配置，别改错段）
+- 大恒 MER2-160-227U3C，USB `2ba2:4d55`，SN `FDN21050087`（`configs/Calibration.yaml` 里另有 4 段注释掉的备用相机配置，别改错段）
 - SDK 库 `/lib/libgxiapi.so` 已装；`libdximageproc` **没装**，要转 Bayer 用 OpenCV 的 `cvtColor`
 - **独占访问**：同一时刻只能一个程序开着。冲突时报 `-0x3ec`（`GX_STATUS_INVALID_ACCESS`）
 - 杀掉占用进程后**必须等内核回收 USB 句柄**，立刻重开照样报 `-0x3ec`
@@ -86,12 +86,12 @@ cv::threshold(gray_img, binary_img, threshold_, 255, cv::THRESH_BINARY);
 
 | 文件 | 作用 |
 | --- | --- |
-| `configs/calibration.yaml` | 标定采集和调参工具的默认配置 |
+| `configs/Calibration.yaml` | 标定采集和调参工具的默认配置 |
 | `configs/tuning_result.yaml` | `camera_tuning` 按 `p` 存的结果，**程序不读**，供人工抄写。已在 `.gitignore` |
-| `configs/sb_long.yaml` | 实机主程序 `src/RobotMain.cpp` 默认使用的配置，包括相机参数 |
-| `configs/detect_test.yaml` | 接相机做识别测试的默认配置 |
+| `configs/AutoAim.yaml` | 实机主程序 `src/RobotMain.cpp` 默认使用的配置，包括相机参数 |
+| `configs/DetectionTest.yaml` | 接相机做识别测试的默认配置 |
 
-`calibration.yaml` 里有 5 段相机配置（4 段注释掉），还夹着标定矩阵和大量中文注释。
+`Calibration.yaml` 里有 5 段相机配置（4 段注释掉），还夹着标定矩阵和大量中文注释。
 **不要让程序自动改这个文件**，容易改错位置且不易发现。
 
 ### 编译运行

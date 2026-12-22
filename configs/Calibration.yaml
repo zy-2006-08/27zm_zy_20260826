@@ -1,0 +1,90 @@
+# 标定采集与相机调参｜camera_tuning 保存的结果需人工核对后转录。
+
+# 棋盘格｜更换标定板时数内角点，不是数格子。
+pattern_cols: 11  # 每行内角点数（格子数减一）
+pattern_rows: 8  # 每列内角点数（格子数减一）
+square_size_mm: 30  # 单格边长（mm）
+
+# 大恒 MER2-160-227U3C，USB 实测序列号 FDN21050087。2026-09-04 桌面调试未用通电装甲板。
+# 当时 camera_tuning 实测：锐度 6 → 114（峰值 351），灰度超过 150 的像素占比 7.79% → 0.53%，亮度 44。
+# 相机选择｜同一时间只能有一个程序打开相机。
+# auto 先找海康再找大恒；可指定 hikrobot 或 daheng。序列号留空自动选，填写后必须完整匹配。
+camera_name: "auto"
+camera_sn: ""
+
+# 曝光（μs）与增益（0～1）。海康和大恒增益换算不同，换品牌或光照后用 camera_tuning 复查灯条与拖影。
+exposure_us: 3500
+gain: 0.75
+gamma: 0.1  # 大恒相机 Gamma
+img_gamma: 1  # 图像软件校正指数，1 表示不校正
+vid_pid: "2ba2:4d55"  # USB 厂商与产品标识留档，当前相机选择不读此项
+# 倒装需旋转 180° 时成对切换；只改一个会镜像，可能导致数字识别错误。
+flip: false
+mirror: false
+
+# 相机标定｜换镜头后更新内参与畸变；移动支架或拆装相机后重做手眼标定。
+# 内参和畸变系数，重投影误差 0.0820 px。
+camera_matrix: [2450.2369239636109, 0, 691.45362583059875, 0, 2449.1457469116253, 536.2693997716209, 0, 0, 1]
+distort_coeffs: [-0.02111028913261111, 0.38048365922957411, -0.0003243391110598835, -0.0015622180410146346, -2.9645359809221103]
+# 手眼标定：相机偏角（yaw、pitch、roll）为 0.96°、0.05°、-2.51°。
+# 标定板距世界原点水平 1.88 m，相对竖直姿态偏角为 17.10°、9.90°、178.54°。
+R_camera2gimbal: [0.015073230262167675, -0.042943121296692061, 0.99896380618256708, -0.9997953819882115, -0.014126826827712505, 0.014478498500392208, 0.013490436779797318, -0.99897763793644456, -0.043147271274240215]  # 相机到云台的旋转矩阵（按行排列）
+t_camera2gimbal: [0.11268324553308404, 0.079820968767110159, 0.21978013289128315]  # 相机到云台的平移向量（m）
+
+# 串口与姿态｜串口号随插拔顺序变化，打不开会导致云台程序启动失败。
+# 用 ls /dev/ttyACM* 或 ls -l /dev/serial/by-id/ 核对设备，可填固定的 by-id 路径。
+# 原串口板 CH340（USB 1a86:55d3）实测路径：
+#     com_port: "/dev/serial/by-id/usb-1a86_USB_Single_Serial_5C38171288-if00"
+com_port: "/dev/ttyACM0"
+# 上车前核对电控与视觉坐标系：x 沿枪管，z 向上。下列三项依次为 yaw、pitch、roll。
+# 绝对值 1、2、3 选择输入 yaw、pitch、roll，负号反向；串口代码还会先对 pitch 取负。
+gimbal_y1: 1
+gimbal_p2: 3
+gimbal_r3: 2
+R_gimbal2imubody: [-1, 0, 0, 0, -1, 0, 0, 0, 1]  # 云台到 IMU 本体的旋转矩阵（按行排列）
+
+# CAN 通信板｜依次为姿态、弹速、发送报文 ID 和总线接口。
+quaternion_canid: 0x01
+bullet_speed_canid: 0x110
+send_canid: 0xff
+can_interface: "can0"
+
+# 备用相机档案｜仅供查阅。换机时核对序列号、曝光、安装方向及对应标定，勿启用重复键。
+# camera_name: "daheng"
+# camera_sn: "KE0210010004"
+# exposure_us: 15000
+# gain: 0.3
+# gamma: 1
+# vid_pid: "2bdf:0001"
+# flip: false
+# mirror: false
+
+# omn_r
+# camera_name: "daheng"
+# camera_sn: "KE0210030295"
+# exposure_us: 10000
+# gain: 0.8
+# gamma: 0.5
+# img_gamma: 1
+# vid_pid: "2ba2:4d55"
+# flip: true
+# mirror: true
+
+# omn_l
+# camera_name: "daheng"
+# camera_sn: "KE0210010003"
+# exposure_us: 8000
+# gain: 0.5
+# gamma: 0.5
+# vid_pid: "2ba2:4d55"
+# flip: false
+# mirror: false
+
+# camera_name: "daheng"
+# camera_sn: "FDN24040486"
+# exposure_us: 10000
+# gain: 0.5
+# gamma: 0.8
+# vid_pid: "2ba2:4d55"
+# flip: false
+# mirror: false

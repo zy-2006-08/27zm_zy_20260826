@@ -3,7 +3,7 @@
 // ----------------------------------------------------------------------------
 //  用途：接上相机后实时看画面，同时把「对焦清晰度」和「亮度」量化成数字显示在
 //        画面上，边拧镜头边看数字，不用靠肉眼猜。曝光/增益可用键盘实时改，
-//        改完按 p 存到 configs/tuning_result.yaml，再手动抄进 calibration.yaml。
+//        改完按 p 存到 configs/tuning_result.yaml，再手动抄进 Calibration.yaml。
 //
 //  ★ 本程序支持大恒与海康两种相机，启动时自动探测，不需要改配置。
 //    原来只支持大恒（直调 GX* API），插海康相机时报「没有找到相机」——
@@ -11,7 +11,7 @@
 //    现在把相机操作抽成 TuningCamera 接口，两家各实现一份，启动时先枚举
 //    海康、再枚举大恒，找到哪个用哪个。
 //
-//  为什么不直接读写 configs/calibration.yaml：
+//  为什么不直接读写 configs/Calibration.yaml：
 //    那个文件里有 5 段相机配置（4 段注释掉的备用参数）、标定矩阵、手眼变换，
 //    还夹着大量中文注释。让程序自动改这种文件容易改错位置且不易发现，
 //    所以只写一个独立的结果文件，最后一步由人工确认后填入。
@@ -21,7 +21,7 @@
 //    initialize_camera 与 hardware/hikrobot/hikrobot.cpp 的 capture_start），
 //    运行期改不了。调参需要「改完立刻看到效果」，所以这里直接调厂商 SDK。
 //
-//  ★ 画面方向：本程序会读 calibration.yaml 的 flip/mirror，和上车程序保持一致。
+//  ★ 画面方向：本程序会读 Calibration.yaml 的 flip/mirror，和上车程序保持一致。
 //    按 f 键可以现场切换（转 180 度），用来确定相机到底是正装还是倒装。
 //    定下来之后按 p 存盘，flip/mirror 会一起写进 tuning_result.yaml。
 //
@@ -85,7 +85,7 @@ namespace
   constexpr int DETECT_THRESHOLD = 150;
   constexpr double ABOVE_TH_LIMIT = 2.0;  // 超阈值占比上限(%)
 
-  const std::string CONFIG_PATH = "../configs/calibration.yaml";
+  const std::string CONFIG_PATH = "../configs/Calibration.yaml";
   const std::string RESULT_PATH = "../configs/tuning_result.yaml";
 
   /// 对焦清晰度：拉普拉斯响应的方差。图像越清晰，边缘越锐利，二阶导响应越强。
@@ -407,7 +407,7 @@ int main()
   tools::logger()->info("曝光量程 {:.0f}-{:.0f}us  增益量程 {:.1f}-{:.1f}（原始值）", cam->expo_min(), cam->expo_max(), cam->gain_raw_min(),
                         cam->gain_raw_max());
 
-  // ---- 初始曝光/增益：从 calibration.yaml 读，这样一启动就是当前上车用的值 ----
+  // ---- 初始曝光/增益：从 Calibration.yaml 读，这样一启动就是当前上车用的值 ----
   double expo = 18000.0, gain = 0.3;
 
   // flip/mirror 与上车程序共用同一份配置, 保证这里看到的方向就是
@@ -586,7 +586,7 @@ int main()
       {
         out << "# 相机调参结果 / camera tuning result\n";
         out << "# 由 build/camera_tuning 按 p 键生成，不会被程序读取。\n";
-        out << "# 用法：把下面两行的值抄进 configs/calibration.yaml 生效那一段。\n";
+        out << "# 用法：把下面两行的值抄进 configs/Calibration.yaml 生效那一段。\n";
         out << "#\n";
         out << fmt::format("# 相机：{} {}\n", cam->brand(), cam->model());
         out << fmt::format("# 当时画面指标：清晰度 {:.0f}（峰值 {:.0f}）  亮度 {:.0f}\n", sharp, best_sharp, mean[0]);

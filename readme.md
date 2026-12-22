@@ -8,20 +8,27 @@
 
 工业相机取图 → 神经网络找装甲板 → PnP 解算出位置 → 卡尔曼滤波跟踪 → 弹道解算 → 算出 yaw / pitch 和开火指令 → 串口发给电控 C 板。
 
-主程序的**源码**是 `src/RobotMain.cpp`，编译出的**程序**仍叫 `rb_auto_aim_debug`，原来的开机启动命令不用改。
+主程序的**源码**是 `src/RobotMain.cpp`，编译出的**程序**仍叫 `rb_auto_aim_debug`。配置改名后要重新编译；外部脚本如果写死了配置路径，也要改成下表中的新文件名。Linux 区分大小写。
 
 ### 现在用哪个配置？
 
-- `configs/sb_long.yaml`：原有旧板调车配置（`laser_mode: true`），不是比赛配置。`laser_mode` 不是硬件禁发开关。
-- 海康使用 `sb_long.yaml` 时，每次打开和重连都请求 `camera_fps: 120`。没有该键则保留设备当前帧率，大恒忽略此键。设置失败会告警并继续取图；`ResultingFrameRate` 是设备估算值，不是算法实际 FPS。不写相机永久用户集。
+| 文件 | 谁在用 |
+| --- | --- |
+| [AutoAim.yaml](configs/AutoAim.yaml) | 步兵自瞄主程序和诊断工具。调车看这一份。 |
+| [Calibration.yaml](configs/Calibration.yaml) | 采集、标定和相机调参。标定结果不会自动写进主配置。 |
+| [DetectionTest.yaml](configs/DetectionTest.yaml) | `detect_test` 默认识别测试。 |
+| [Detection2027.yaml](configs/Detection2027.yaml) | `detect_test -y` 手动指定的 2027 类别对照测试。 |
+
+- `AutoAim.yaml` 仍是旧板调车配置（`laser_mode: true`），不是比赛配置。`laser_mode` 不是硬件禁发开关。
+- 海康使用 `AutoAim.yaml` 时，每次打开和重连都请求 `camera_fps: 120`。没有该键则保留设备当前帧率，大恒忽略此键。设置失败会告警并继续取图；`ResultingFrameRate` 是设备估算值，不是算法实际 FPS。不写相机永久用户集。
 - Jetson 编译支持 TensorRT 不代表实际启用。默认 `auto` 需要该机适用的 `assets/yolov8_fp16.engine`，缺文件会回退到 OpenVINO。引擎不进 Git，换设备后重新验证；以启动日志 `TensorRT (GPU)` 为准。
-- `configs/detect2027.yaml`：只做新规则的**类别对照**。先停掉其它占用相机的程序，再从仓库根目录执行 `cd build && ./detect_test -y ../configs/detect2027.yaml`。不用接电控，终端每 50 帧打印累计命中和当前类别，Ctrl+C 退出。实机主程序会在开串口前拒绝此配置。
+- `configs/Detection2027.yaml`：只做新规则的**类别对照**。先停掉其它占用相机的程序，再从仓库根目录执行 `cd build && ./detect_test -y ../configs/Detection2027.yaml`。不用接电控，终端每 50 帧打印累计命中和当前类别，Ctrl+C 退出。实机主程序会在开串口前拒绝此配置。
 
 2027 对照仍使用旧权重，保留旧标签下标，排除 2、5 和未知类别，将 1、3、4、哨兵、前哨站和基地普通板按小板类别处理，关闭旧灯条精修。**不能据此证明新点阵板能被识别**，也不能区分飞镖模块。待取得实物图像、角点定义和尺寸后再验证模型、测距和跟踪。
 
 ### 断流时会怎样？
 
-`sb_long.yaml` 的 `time_source: mapped` 让 `RobotMain` 把相机帧头和 V2 电控读取陀螺仪的时间分别换算到小电脑的单调时钟。跟踪时间为帧头加 1.82042 ms（曝光事件中点估计），仅查姿态时再加 `mapped_pose_offset_ms: 4.125`。不再减 3 ms。预热、失锁、映射倒退或缺姿态时不混用收包历史。日志的“观测至跟踪”从估计中点算起。
+`AutoAim.yaml` 的 `time_source: mapped` 让 `RobotMain` 把相机帧头和 V2 电控读取陀螺仪的时间分别换算到小电脑的单调时钟。跟踪时间为帧头加 1.82042 ms（曝光事件中点估计），仅查姿态时再加 `mapped_pose_offset_ms: 4.125`。不再减 3 ms。预热、失锁、映射倒退或缺姿态时不混用收包历史。日志的“观测至跟踪”从估计中点算起。
 
 这组参数只在本车横向记录上验证过，不是物理曝光和 IMU 采样的绝对时间。要求配套 V2 对时固件和原海康相机（尾号 2714，MV-CS016-10UC，固件 V4.5.3 251219 1723896，1440×1080，手动曝光 3500 µs，连续 120 FPS）。设备不匹配会拒绝启动或丢帧。换车、换设备或改设置要重新验证。旧配置没有 `time_source` 或手动改成 `receipt` 并重启时，才按原来的收图时间跟踪、减 `camera_gimbal_offset_ms`（默认 3 ms）查收包姿态。标定程序未切换。
 
@@ -59,7 +66,7 @@ V2 在 CRC 前增加电控读取陀螺仪的时间 `pose_time_us`（32 位微秒
 
 同名的 `.hpp` 和 `.cpp` 是一对，类似单片机项目里的 `.h` 和 `.c`。看有哪些函数先看 `.hpp`，看怎么算再看 `.cpp`。文件改名后，代码里的类名仍是 `YOLO`、`Tracker`、`Target`、`Planner` 等。
 
-模型实现都在 [vision/detection/models/](vision/detection/models/)。`sb_long.yaml` 当前选择 `yolov8`，看 `YoloV8.cpp`；配置名 `yolo7` 对应 `YoloV8Variant.cpp`，它是调整角点排序的 v8 变体，不是 YOLOv7。
+模型实现都在 [vision/detection/models/](vision/detection/models/)。`AutoAim.yaml` 当前选择 `yolov8`，看 `YoloV8.cpp`；配置名 `yolo7` 对应 `YoloV8Variant.cpp`，它是调整角点排序的 v8 变体，不是 YOLOv7。
 
 范围界定，看清楚可以省很多时间：
 
@@ -217,7 +224,7 @@ VS Code 默认只编译当前文件对应的目标。`rebuild` 任务会运行 `
 
 ```bash
 cd build
-./rb_auto_aim_debug ../configs/sb_long.yaml
+./rb_auto_aim_debug ../configs/AutoAim.yaml
 ```
 
 配置文件路径是位置参数，不写就用各程序自己的默认值（下面括号里标了）。
@@ -228,8 +235,8 @@ cd build
 
 | 程序 | 干什么 |
 | --- | --- |
-| `rb_auto_aim_debug` | 上场 / 调试主程序：接相机 + 串口，跑完整自瞄链路并 imshow 显示（默认 `../configs/sb_long.yaml`） |
-| `detect_test` | 接相机看识别框，不需要 C 板。默认读 `../configs/detect_test.yaml` |
+| `rb_auto_aim_debug` | 上场 / 调试主程序：接相机 + 串口，跑完整自瞄链路并 imshow 显示（默认 `../configs/AutoAim.yaml`） |
+| `detect_test` | 接相机看识别框，不需要 C 板。默认读 `../configs/DetectionTest.yaml` |
 | `camera_tuning` | 调相机曝光、增益等参数 |
 | `hik_grab` | 海康相机采图检查 |
 | `capture` | 标定数据采集：遥控云台拍照，同时存下每张图对应的四元数 |
@@ -246,7 +253,7 @@ cd build
 ./test_simple
 ```
 
-通过 SSH 看相机时间：先退出其它占用相机的程序，在 `build/` 下运行 `./test_simple --timing`，Ctrl+C 退出。只读 `../configs/calibration.yaml`，不打开串口。`camera_name: auto` 且 `camera_sn` 留空时优先海康；指定了序列号就必须完整匹配。换相机不会自动切换内参和手眼标定。
+通过 SSH 看相机时间：先退出其它占用相机的程序，在 `build/` 下运行 `./test_simple --timing`，Ctrl+C 退出。只读 `../configs/Calibration.yaml`，不打开串口。`camera_name: auto` 且 `camera_sn` 留空时优先海康；指定了序列号就必须完整匹配。换相机不会自动切换内参和手眼标定。
 
 `[相机时间]` 在每次连接的第一帧及之后约每秒打印一次：
 
@@ -295,7 +302,7 @@ sudo apt install -y plotjuggler
 | `configs/` | 每台机器人一个 YAML，相机参数、串口、偏移量、滤波与火控参数都在这里 |
 | `assets/` | 模型权重、标定数据等资源 |
 
-`configs/` 中的默认配置：实车 `sb_long.yaml`，相机识别测试 `detect_test.yaml`，采集和标定 `calibration.yaml`。修改测试配置不会同步修改实车参数。
+`configs/` 中的默认配置：实车 `AutoAim.yaml`，相机识别测试 `DetectionTest.yaml`，采集和标定 `Calibration.yaml`。修改测试配置不会同步修改实车参数。
 
 ## 8. 常见报错
 

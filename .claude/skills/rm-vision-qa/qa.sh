@@ -18,7 +18,7 @@ EOF
   mv build/rb_auto_aim_debug build/rm_shadow
   mkdir build/logs
   (cd build && ./rm_board --self-test)
-  sha256sum build/rm_board build/rm_shadow configs/sb_long.yaml > qa.sha256
+  sha256sum build/rm_board build/rm_shadow configs/AutoAim.yaml > qa.sha256
   cat qa.sha256
   echo QA_BUILT
   exit
@@ -33,7 +33,7 @@ else
   [[ $? == 1 ]] || exit 3
 fi
 if [[ $1 == vision ]]; then
-  port=$(awk -F'"' '/^com_port:/{print $2}' configs/sb_long.yaml)
+  port=$(awk -F'"' '/^com_port:/{print $2}' configs/AutoAim.yaml)
   [[ -c $port && -r $port ]] && command -v fuser >/dev/null || exit 3
   if fuser "$port"; then echo '串口占用'; exit 3; fi
 fi

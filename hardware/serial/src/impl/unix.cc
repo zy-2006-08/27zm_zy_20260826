@@ -698,7 +698,7 @@ size_t Serial::SerialImpl::write(const uint8_t * data, size_t length)
     }
     first_iteration = false;
 
-    timespec timeout(timespec_from_ms(timeout_remaining_ms));
+    timespec timeout(timespec_from_ms(timeout_remaining_ms > 0 ? timeout_remaining_ms : 0));
 
     FD_ZERO(&writefds);
     FD_SET(fd_, &writefds);

@@ -35,7 +35,7 @@ def assess(text, frames, size):
         raise ValueError('主链或解析日志不完整')
     if any(token in text for token in ('[error]', '[critical]', 'Reconnecting serial', 'Reset usb', 'Failed to read serial')):
         raise ValueError('运行期间发生错误或重连，请核查 shadow.log')
-    if text.count('[对时] 本帧取图延迟') < 12:
+    if text.count('[对时] receipt 观测至取图') < 12:
         raise ValueError('30 秒内有效跟踪周期日志不足，检查相机或串口断流')
     aligned, missed, seen, locked = map(int, rows[0])
     total, active = map(int, decoded.groups())

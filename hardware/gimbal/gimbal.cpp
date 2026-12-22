@@ -66,6 +66,19 @@ namespace io
     return history_.try_q(t, timeout);
   }
 
+  std::optional<Eigen::Quaterniond> Gimbal::try_mapped_q(ClockSync::Time t, std::chrono::milliseconds timeout)
+  {
+    const auto epoch = mapped_history_.epoch();
+    auto pose = mapped_history_.try_q(t, timeout);
+    if (!pose) return std::nullopt;
+    // 等待期间不能持有接收锁；断流时也要检查最新姿态是否仍能映射。
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (epoch != mapped_history_.epoch() || !state_.mapped_pose_at ||
+        !clock_sync_.map(state_.pose_time_us, ClockSync::Clock::now()))
+      return std::nullopt;
+    return pose;
+  }
+
   Eigen::Quaterniond Gimbal::q(std::chrono::steady_clock::time_point t)
   {
     // 标定沿用原时间戳，允许两条真实记录之间的长间隔插值。
@@ -228,6 +241,11 @@ namespace io
         if (probe_sent_at_ && reply.id == probe_id_)
         {
           clock_sync_.add(*probe_sent_at_, reply.t2_us, reply.t3_us, t);
+          if (state_.mapped_pose_at && !clock_sync_.map(state_.pose_time_us, t))
+          {
+            state_.mapped_pose_at.reset();
+            mapped_history_.clear();
+          }
           probe_sent_at_.reset();
         }
         continue;
@@ -238,6 +256,20 @@ namespace io
         continue;
       }
 
+      const bool v2 = frame.head[1] == 0x54;
+      if (!v2)
+      {
+        // 即使 V1 四元数无效，也不能继续读取上一段 V2 姿态。
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (state_.has_pose_time)
+        {
+          clock_sync_.reset();
+          probe_sent_at_.reset();
+          state_.has_pose_time = false;
+          state_.mapped_pose_at.reset();
+          mapped_history_.clear();
+        }
+      }
       Eigen::Quaterniond q_(frame.q[0], frame.q[1], frame.q[2], frame.q[3]);
       const double norm2 = q_.squaredNorm();
       if (!std::isfinite(norm2) || norm2 == 0) continue;
@@ -275,17 +307,12 @@ namespace io
       state_.enemy_color = !frame.color;
       state_.bullet_speed = frame.bullet_speed;
       state_.bullet_count = frame.bullet_count;
-      const bool v2 = frame.head[1] == 0x54;
-      if (!v2 && state_.has_pose_time)
-      {
-        clock_sync_.reset();
-        probe_sent_at_.reset();
-      }
       state_.has_pose_time = v2;
       state_.pose_time_us = frame.pose_time_us;
       state_.pose_seq = frame.pose_seq;
       state_.received_at = t;
-      state_.mapped_pose_at = clock_sync_.map(frame.pose_time_us, t);
+      state_.mapped_pose_at = v2 ? clock_sync_.map(frame.pose_time_us, t) : std::nullopt;
+      mapped_history_.update(state_.mapped_pose_at, q);
       state_.sync_rtt_us = clock_sync_.rtt_us();
       state_.sync_drift_ppm = clock_sync_.drift_ppm();
       history_.push(t, q);
@@ -326,6 +353,7 @@ namespace io
       state_.pose_time_us = 0;
       state_.pose_seq = 0;
       state_.mapped_pose_at.reset();
+      mapped_history_.clear();
       state_.sync_rtt_us = state_.sync_drift_ppm = 0;
       clock_sync_.reset();
       probe_sent_at_.reset();

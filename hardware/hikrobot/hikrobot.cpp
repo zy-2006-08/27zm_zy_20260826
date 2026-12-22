@@ -132,6 +132,19 @@ namespace io
     }
 
     CameraTiming startup{};
+    const auto & usb = selected->SpecialInfo.stUsb3VInfo;
+    const auto text = [](const auto & field) {
+      const auto * p = reinterpret_cast<const char *>(field);
+      return std::string_view(p, strnlen(p, sizeof(field)));
+    };
+    MVCC_ENUMVALUE exposure_mode{}, trigger_mode{};
+    MVCC_FLOATVALUE actual_fps{};
+    startup.matches_event_profile = text(usb.chModelName) == "MV-CS016-10UC" &&
+      text(usb.chDeviceVersion) == "V4.5.3 251219 1723896" &&
+      MV_CC_GetEnumValue(handle_, "ExposureAuto", &exposure_mode) == MV_OK && exposure_mode.nCurValue == 0 &&
+      MV_CC_GetEnumValue(handle_, "TriggerMode", &trigger_mode) == MV_OK && trigger_mode.nCurValue == 0 &&
+      MV_CC_GetFloatValue(handle_, "ResultingFrameRate", &actual_fps) == MV_OK &&
+      std::abs(actual_fps.fCurValue - 120) < 1;
     startup.session = ++session_;
     queue_.clear();
     MVCC_FLOATVALUE exposure{};

@@ -87,10 +87,42 @@ namespace io
     bool has_pose_time{};
     uint32_t pose_time_us{};
     uint16_t pose_seq{};
-    // 只用于对比，不作为插值或超时判断的时间依据。
+    // V2 姿态的采样时间；看门狗仍用 received_at。
     std::optional<ClockSync::Time> mapped_pose_at;
     double sync_rtt_us{};
     double sync_drift_ppm{};
+  };
+
+  class MappedPoseHistory
+  {
+    PoseHistory poses_;
+    std::optional<ClockSync::Time> latest_;
+    std::atomic<uint64_t> epoch_{0};
+
+  public:
+    uint64_t epoch() const { return epoch_.load(); }
+
+    // 仅接收线程写入。映射倒退时从新时间段开始，不跨段插值。
+    void clear()
+    {
+      if (!latest_) return;
+      poses_.clear();
+      latest_.reset();
+      ++epoch_;
+    }
+
+    void update(std::optional<ClockSync::Time> mapped, const Eigen::Quaterniond & q)
+    {
+      if (!mapped || (latest_ && *mapped < *latest_)) clear();
+      if (!mapped) return;
+      poses_.push(*mapped, q);
+      latest_ = mapped;
+    }
+
+    std::optional<Eigen::Quaterniond> try_q(ClockSync::Time t, std::chrono::milliseconds timeout)
+    {
+      return poses_.try_q(t, timeout);
+    }
   };
 
   class Gimbal
@@ -103,6 +135,7 @@ namespace io
     void probe_clock();
     // std::string str(GimbalMode mode) const;
     std::optional<Eigen::Quaterniond> try_q(std::chrono::steady_clock::time_point t, std::chrono::milliseconds timeout);
+    std::optional<Eigen::Quaterniond> try_mapped_q(ClockSync::Time t, std::chrono::milliseconds timeout);
     // 标定接口：无法匹配时抛出异常，避免把错误姿态写入标定数据。
     Eigen::Quaterniond q(std::chrono::steady_clock::time_point t);
     void send(bool control, bool fire, float yaw, float yaw_vel, float yaw_acc, float pitch, float pitch_vel, float pitch_acc);
@@ -128,6 +161,7 @@ namespace io
     GimbalMode mode_ = GimbalMode::IDLE;
     GimbalState state_{};
     PoseHistory history_;
+    MappedPoseHistory mapped_history_;
     int gimbal_yaw2vision, gimbal_pitch2vision, gimbal_roll2vision;
     void read_thread();
     void reconnect();

@@ -6,7 +6,7 @@
 
 namespace io
 {
-  // 跟图像一起出队。换算结果仅用于诊断，不能直接拿它查云台姿态。
+  // 跟图像一起出队。mapped_at 是帧头时间，不是曝光中点。
   struct CameraTiming
   {
     uint64_t session = 0;  // 每次重新打开相机都换一组，不能跨组计算时间差
@@ -19,5 +19,6 @@ namespace io
     bool latch_available = false;  // 节点权限满足，不保证执行成功
     std::optional<std::chrono::steady_clock::time_point> mapped_at;
     unsigned latch_samples = 0;
+    bool matches_event_profile = false;  // 已实测帧头与曝光事件关系的型号、固件和采集设置
   };
 }

@@ -59,7 +59,8 @@ def bundle(out, sn, port):
     change('tools/plotter.cpp', [('::sendto(socket_, data.c_str(), data.length(), 0, reinterpret_cast<sockaddr *>(&destination_), sizeof(destination_));', 'return;')], ['::sendto('])
     config = 'configs/sb_long.yaml'
     edits = []
-    for key, value in [('camera_sn', sn), ('com_port', port)]:
+    # 串口只读，不能发 V2 对时请求。影子程序明确走收包时间对照组。
+    for key, value in [('camera_sn', sn), ('com_port', port), ('time_source', 'receipt')]:
         matches = re.findall('^' + key + ':.*$', Path(config).read_text(), re.M)
         if len(matches) != 1:
             raise ValueError('配置项缺失或重复：' + key)

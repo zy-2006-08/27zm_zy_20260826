@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import statistics
 import struct
 import subprocess
 import sys
@@ -33,6 +34,16 @@ finally:
         proc.wait()
     os.close(master)
     os.close(slave)
+stages = [tuple(map(int, line.split())) for line in Path('stages.tsv').read_text().splitlines()]
+if len(stages) != 400 or not all(0 <= solve <= track and plan >= 0 for solve, track, plan in stages):
+    raise ValueError('仿真分段计时不完整或嵌套时间异常')
+observed = [(solve, track) for solve, track, _ in stages if solve]
+if len(observed) != 377:
+    raise ValueError('解算次数与场景不符')
+for label, values in [('solve', [s for s, t in observed]), ('track_other', [t-s for s, t in observed]),
+                      ('track_total', [t for s, t in observed]), ('plan_with_target', [p for _, _, p in stages if p])]:
+    print(f'RM_SIM_US {label} n={len(values)} med={statistics.median(values)/1000:.3f} '
+          f'p95={sorted(values)[(95*len(values)-1)//100]/1000:.3f}')
 for row in Path('frames.tsv').read_text().splitlines():
     print('RM_FRAME', row, sep='\t')
 print('RM_END zero_tx')

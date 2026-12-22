@@ -11,6 +11,13 @@ add_subdirectory(hardware)
 add_executable(rm_time_check TimeCheck.cpp tools/logger.cpp tools/math_tools.cpp tools/crc.cpp)
 target_link_libraries(rm_time_check io ${OpenCV_LIBS} spdlog::spdlog fmt::fmt yaml-cpp Eigen3::Eigen)
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Motion.cpp")
+  add_executable(rm_motion Motion.cpp tools/logger.cpp tools/math_tools.cpp tools/crc.cpp)
+  target_link_libraries(rm_motion io ${OpenCV_LIBS} spdlog::spdlog fmt::fmt yaml-cpp Eigen3::Eigen)
+  add_executable(testFlowRotation testFlowRotation.cpp)
+  target_link_libraries(testFlowRotation ${OpenCV_LIBS})
+endif()
+
 enable_testing()
 foreach(test CameraClock CameraTiming ClockSync GimbalFrameParser PoseHistory FrameTiming)
   add_executable(test${test} devTools/test${test}.cpp)

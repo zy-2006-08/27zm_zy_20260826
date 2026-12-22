@@ -25,8 +25,6 @@ def apply(overlay: Path):
     robot = edit(main, [
         ('#include <chrono>', '#include "Metrics.hpp"\n#include <chrono>'),
         ('io::Camera camera(config_path);', 'quality::Recorder recorder;\n  io::Camera camera(config_path);'),
-        ('if (!camera.try_read(img, t))', '''io::CameraTiming timing;
-    if (!camera.try_read(img, t, &timing))'''),
         ('++dropped; ++missed;', '++dropped; ++missed;\n      recorder.rejected(t, timing);'),
         (detect, f'''const auto detect_start = frame_timing::Clock::now();
     {detect}

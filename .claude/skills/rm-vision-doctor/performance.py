@@ -1,4 +1,5 @@
 """Jet2 临时工程插桩；离线解析 126 秒无头测速记录。"""
+from bisect import bisect_left, bisect_right
 from collections import Counter
 import math
 import re
@@ -114,6 +115,20 @@ def rows(path, numeric):
             for fields in map(str.split, path.read_text().splitlines())]
 
 
+def queue_summary(raw, detected):
+    # 两个打点分别在 push 前、try_read 返回后，不是锁内时间。
+    publish = [x[4] for x in raw]
+    require(all(x[2] <= x[4] for x in raw) and publish == sorted(publish), '相机提交时间异常')
+    newer = sum(raw[bisect_left(publish, x[2])-1][0] > x[0] for x in detected
+                if publish[0] < x[2])
+    first = sum(raw[bisect_right(publish, prev[2])][0] == cur[0]
+                for prev, cur in zip(detected, detected[1:]) if prev[2] < publish[-1])
+    print(f'取图返回前已有更新帧尝试提交 {newer}/{len(detected)} ({newer/len(detected):.2%})；'
+          '不代表该帧成功入队')
+    if len(detected) > 1:
+        print(f'取到上次取图返回后第一张提交帧 {first}/{len(detected)-1}；按调用边界估计，非锁内打点')
+
+
 def report(root):
     log = (root / 'run.log').read_text().splitlines()
     require('TRT_done' in log and 'image_count 0' in log, 'run.log 缺失 TRT_done 或 image_count 0')
@@ -158,6 +173,14 @@ def report(root):
     times('map to done', (x[3]-index[x[0]][5] for x in d if index[x[0]][5] > 0))
     times('done interval', (y[3]-x[3] for x, y in zip(d, d[1:])))
     resources((root / 'tegra.log').read_text())
+    print('检测分段（逐帧相减，不用中位数相减）:')
+    times('infer 内预处理(cvtColor+blob+memcpy) = backend-transfer_sync', (x[4]-x[5] for x in d))
+    times('原有 GPU+传输(H2D+TRT+D2H sync) = transfer_sync', (x[5] for x in d))
+    times('检测其余/外层开销(detect-backend: 外层ROI/缩放+clone+后处理/分类+调用开销)',
+          (x[3]-x[2]-x[4] for x in d))
+    print('旧日志限制: 检测其余无法再拆外层预处理/clone/后处理分类/调用开销，'
+          'GPU+传输无法再拆纯GPU/传输/同步；旧记录没有这些独立时间戳，不能用中位数相减代替')
+    queue_summary(raw, d)
 
 
 if __name__ == '__main__':

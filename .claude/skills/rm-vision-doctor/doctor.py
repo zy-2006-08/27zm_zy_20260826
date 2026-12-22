@@ -21,6 +21,7 @@ def offline():
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         clock.bundle(out / 'time.tar.gz', 'SN123', '/dev/ttyACM0')
+        clock.bundle(out / 'motion.tar.gz', 'SN123', '/dev/ttyACM0', motion=True)
         shadow.bundle(out, 'SN123', '/dev/ttyACM0')
         instrument.apply(out / 'overlay')
     print('PASS: 三套脚本与回放自测、快照打包和隔离补丁；未联网、未连接设备。')

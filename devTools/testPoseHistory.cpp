@@ -1,4 +1,4 @@
-#include "../hardware/gimbal/PoseHistory.hpp"
+#include "../hardware/gimbal/gimbal.hpp"
 
 #include <cassert>
 #include <thread>
@@ -46,4 +46,29 @@ int main()
   for (int i = 0; i <= 1000; ++i) history.push(t + i * 1ms, a);
   assert(!history.try_q(t, 0ms));
   assert(history.try_q(t + 1ms, 0ms));
+
+  io::MappedPoseHistory mapped;
+  assert(!mapped.try_q(t + 1ms, 0ms));  // 收包历史已有值，映射历史仍为空
+  mapped.update(t, a);
+  mapped.update(t + 10ms, b);
+  assert(mapped.try_q(t + 5ms, 0ms).value().isApprox(*mid));
+  assert(history.try_q(t + 5ms, 0ms).value().isApprox(a));
+  mapped.update(t + 20ms + 1ns, a);
+  assert(!mapped.try_q(t + 15ms, 0ms));
+  const auto epoch = mapped.epoch();
+  mapped.update(std::nullopt, b);
+  assert(mapped.epoch() != epoch);
+  assert(!mapped.try_q(t + 10ms, 0ms));
+  mapped.update(t + 22ms, b);
+  assert(!mapped.try_q(t + 21ms, 0ms));
+  const auto relocked = mapped.epoch();
+  mapped.update(t, a);
+  assert(mapped.epoch() != relocked);
+  assert(!mapped.try_q(t + 22ms, 0ms));
+  assert(mapped.try_q(t, 0ms).value().isApprox(a));
+  mapped.clear();
+  assert(!mapped.try_q(t, 0ms));
+  const auto wait = Clock::now();
+  assert(!mapped.try_q(t, 5ms));
+  assert(Clock::now() - wait >= 5ms && Clock::now() - wait < 1s);
 }

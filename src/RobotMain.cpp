@@ -10,6 +10,7 @@
 //#include <xxx> 是"系统/第三方库"，#include "xxx" 是"本工程自己的文件"。
 
 #include "FrameTiming.hpp"
+#include "tools/crc.hpp"
 #include "RobotDebug.hpp"
 #include "hardware/camera.hpp"                       // 第 9 行：相机驱动，负责从大恒相机取图
 #include "hardware/gimbal/gimbal.hpp"                // 第 10 行：串口通信，跟你的 C 板收发数据
@@ -52,19 +53,40 @@ int main(int argc, char * argv[])
     tools::logger()->error("2027 目前只验证识别，请用 detect_test -y；尚未验证新板模型和尺寸。");
     return 1;
   }
-  const double offset_ms = cfg["camera_gimbal_offset_ms"] ? cfg["camera_gimbal_offset_ms"].as<double>() : 3.0;
-  if (!std::isfinite(offset_ms) || offset_ms < 0 || offset_ms >= frame_timing::max_age.count())
+  const auto source = cfg["time_source"] ? cfg["time_source"].as<std::string>() : "receipt";
+  const bool mapped = source == "mapped";
+  if (!mapped && source != "receipt")
   {
-    tools::logger()->error("camera_gimbal_offset_ms 必须在 [0, 100) ms 范围内");
+    tools::logger()->error("time_source 只能为 mapped 或 receipt");
+    return 1;
+  }
+  const double offset_ms = mapped ? cfg["mapped_pose_offset_ms"].as<double>() :
+    (cfg["camera_gimbal_offset_ms"] ? cfg["camera_gimbal_offset_ms"].as<double>() : 3.0);
+  if (!std::isfinite(offset_ms) || (!mapped && offset_ms < 0) ||
+      std::abs(offset_ms) >= frame_timing::max_age.count())
+  {
+    tools::logger()->error("[对时] {} 偏移无效：{} ms", source, offset_ms);
     return 1;
   }
   const auto offset = std::chrono::duration_cast<frame_timing::Clock::duration>(std::chrono::duration<double, std::milli>(offset_ms));
-  tools::logger()->info("[对时] 姿态查询时间 = 图像接收时间 - {:.3f} ms", offset_ms);
   const bool clock_debug = cfg["clock_sync_debug"].as<bool>(false);
 
-  // V1/V2 都用小电脑收包时间对齐；V2 的换算时间只用于日志对比。
   io::Gimbal gimbal(config_path);
   io::Camera camera(config_path);  //打开相机。会自动探测是大恒还是海康，按 yaml 里的曝光、增益、gamma 去配置传感器。
+  if (mapped)
+  {
+    // 用整串 SN 的校验值防止误用另一台相机的实验参数，不记录完整 SN。
+    const auto sn = camera.get_camera_sn();
+    if (sn.size() != 9 || sn.compare(5, 4, "2714") != 0 ||
+        tools::get_crc16(reinterpret_cast<const uint8_t *>(sn.data()), sn.size()) != 4504)
+    {
+      tools::logger()->error("[对时] 相机不是本车实测设备，换车请重新验收");
+      return 1;
+    }
+    camera.enable_clock_diagnostics();
+    tools::logger()->info("[对时] mapped：跟踪用曝光事件中点估计，查 V2 姿态另加 {:.3f} ms，失锁丢帧", offset_ms);
+  }
+  else tools::logger()->info("[对时] receipt：姿态查询时间 = 图像接收时间 - {:.3f} ms", offset_ms);
 
   // yolo_debug: 是否打开 YOLO 检测框调试窗口(每帧克隆整张图再 imshow, 约 2~6ms)。
   // 默认关闭保帧率; 调识别时在 yaml 里加 yolo_debug: true 即可打开。
@@ -119,7 +141,11 @@ int main(int argc, char * argv[])
       auto target = target_queue.front();  // 只读不弹出，同一观测可能用多轮。
       const auto gs = gimbal.state();
       const auto usable = [&] {
-        return target && frame_timing::usable(frame_timing::Clock::now(), target->last_measurement(), gs.received_at, invalidated.load());
+        if (!target) return false;
+        const auto latest = gimbal.state();
+        const auto now = frame_timing::Clock::now();
+        return (!mapped || (latest.mapped_pose_at && frame_timing::fresh(now, *latest.mapped_pose_at))) &&
+          frame_timing::usable(now, target->last_measurement(), latest.received_at, invalidated.load());
       };
       if (!usable()) target.reset();
 
@@ -255,7 +281,7 @@ int main(int argc, char * argv[])
 
       robot_debug::plot_plan(plotter, tools::delta_time(std::chrono::steady_clock::now(), t0), gs, plan, target, tx_pitch, fired);
 
-      if (clock_debug && !quit && frame_timing::Clock::now() >= next_probe)
+      if ((mapped || clock_debug) && !quit && frame_timing::Clock::now() >= next_probe)
       {
         // 电控按串口空闲分帧。把探测放在原有 5 ms 间隔里，不和控制帧连写。
         std::this_thread::sleep_for(2ms);
@@ -285,30 +311,44 @@ int main(int argc, char * argv[])
   std::chrono::steady_clock::time_point last_t;
 
   auto last_timing_log = frame_timing::Clock::now();
+  frame_timing::Time previous_observation{};
   int dropped = 0;
   while (!exiter.exit())
   {
-    if (!camera.try_read(img, t))
+    io::CameraTiming timing;
+    if (!camera.try_read(img, t, &timing))
     {
       std::this_thread::sleep_for(1ms);  // 无图也能响应 Ctrl+C，规划线程独立检查超时。
       continue;
     }
     const auto start = frame_timing::Clock::now();
-    auto pose = gimbal.try_q(t - offset, frame_timing::pose_wait);
+    std::optional<Eigen::Quaterniond> pose;
+    if (mapped)
+    {
+      const auto times = frame_timing::mapped_frame(timing, previous_observation, offset);
+      if (times && img.size() == cv::Size(1440, 1080))
+      {
+        t = times->observation;
+        pose = gimbal.try_mapped_q(times->pose_query, frame_timing::pose_wait);
+      }
+    }
+    else pose = gimbal.try_q(t - offset, frame_timing::pose_wait);
     const auto aligned = frame_timing::Clock::now();
     if (!pose || !frame_timing::fresh(aligned, t))
     {
-      invalidated.store(t);
+      invalidated.store(aligned);
       target_queue.push(std::nullopt);
       ++dropped;
       if (aligned - last_timing_log >= 2s)
       {
-        tools::logger()->warn("[对时] 姿态缺失或图像过期，已丢弃 {} 帧", dropped);
+        tools::logger()->warn("[对时] {} 对齐失败，丢弃 {} 帧。相机规格匹配={}，曝光={} us，帧映射={}，姿态可用={}",
+          source, dropped, timing.matches_event_profile, timing.exposure_us.value_or(0), timing.mapped_at.has_value(), pose.has_value());
         dropped = 0;
         last_timing_log = aligned;
       }
       continue;
     }
+    previous_observation = t;
     const auto & q = *pose;
     solver.set_R_gimbal2world(q);  // 仅姿态查询补偏移，跟踪仍用原图像时间 t。
     // ★2026-09-27: 由传统CV 切换为 YOLOv8 神经网络识别。
@@ -338,7 +378,7 @@ int main(int argc, char * argv[])
     const auto tracked = frame_timing::Clock::now();
     if (tracked - last_timing_log >= 2s)
     {
-      tools::logger()->info("[对时] 本帧取图延迟 {:.2f} ms，等姿态 {:.2f} ms，收图至跟踪 {:.2f} ms，期间丢弃 {} 帧",
+      tools::logger()->info("[对时] {} 观测至取图 {:.2f} ms，等姿态 {:.2f} ms，观测至跟踪 {:.2f} ms，期间丢弃 {} 帧", source,
                             tools::delta_time(start, t) * 1e3, tools::delta_time(aligned, start) * 1e3,
                             tools::delta_time(tracked, t) * 1e3, dropped);
       dropped = 0;

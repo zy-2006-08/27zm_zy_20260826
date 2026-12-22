@@ -7,7 +7,7 @@ from run import assess, verify_board
 
 class BenchTests(unittest.TestCase):
     def test_evidence(self):
-        log = '[对时] 本帧取图延迟 1 ms\n' * 14 + 'RM_SHADOW aligned=100 missed=2 seen=70 locked=30\nRM_SHADOW_DONE\n'
+        log = '[对时] receipt 观测至取图 1 ms\n' * 14 + 'RM_SHADOW aligned=100 missed=2 seen=70 locked=30\nRM_SHADOW_DONE\n'
         frames = 'FRAMES total=200 active=40\n'
         self.assertIn('稳定跟踪 30', assess(log, frames, 5800))
         for text, result, size in [(log, frames, 5799), (log, frames.replace('40', '0'), 5800),

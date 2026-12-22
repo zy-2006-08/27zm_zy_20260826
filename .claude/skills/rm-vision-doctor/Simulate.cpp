@@ -9,6 +9,8 @@
 
 using namespace auto_aim;
 using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+extern Clock::duration sim_solve_time;
 
 static cv::Point2f center(const std::vector<cv::Point2f> & points)
 {
@@ -34,6 +36,7 @@ int main(int argc, char ** argv)
   tracker.set_gimbal(&gimbal);
   Planner planner(config);
   std::ofstream log("frames.tsv");
+  std::ofstream timings("stages.tsv");
   const auto start = frame_timing::Clock::now();
   const auto project = [&](const Eigen::Vector4d & p) {
     return center(solver.reproject_armor(p.head<3>(), p[3], ArmorType::small, ArmorName::three));
@@ -62,7 +65,10 @@ int main(int argc, char ** argv)
       armors.emplace_back(10, 0.99f, cv::boundingRect(points), points);
       armors.back().priority = ArmorPriority::third;
     }
+    sim_solve_time = {};
+    const auto track_start = Clock::now();
     const auto targets = tracker.track(armors, t);
+    const auto track_time = Clock::now() - track_start;
     log << '\t' << boxes << '\t' << tracker.state();
     if (!armors.empty()) {
       const auto & p = armors.front().xyz_in_world;
@@ -77,7 +83,11 @@ int main(int argc, char ** argv)
       if (frame_timing::usable(t, a.last_measurement(), t, {})) target = a;
     } else log << "\t\t";
     planner.clock_override = t;
+    const auto plan_start = Clock::now();
     const auto plan = planner.plan(target, pose.bullet_speed, 0, Planner::ShootStrategy::rbSuppressiveFire);
+    const auto plan_time = Clock::now() - plan_start;
+    const auto ns = [](Clock::duration d) { return std::chrono::duration_cast<std::chrono::nanoseconds>(d).count(); };
+    timings << ns(sim_solve_time) << '\t' << ns(track_time) << '\t' << (target ? ns(plan_time) : 0) << '\n';
     log << '\t' << bool(target);
     if (plan.control) {
       const auto aim = project(planner.debug_xyza);
@@ -86,5 +96,6 @@ int main(int argc, char ** argv)
     log << '\n';
   }
   log.close();
-  return log.fail() ? 5 : 0;
+  timings.close();
+  return log.fail() || timings.fail() ? 5 : 0;
 }

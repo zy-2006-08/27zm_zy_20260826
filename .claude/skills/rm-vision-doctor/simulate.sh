@@ -8,6 +8,11 @@ mkdir -p "$work/assets" "$work/.claude/skills"
 cp assets/*.{bin,xml,onnx} "$work/assets/"
 cp -R .claude/skills/{rm-vision-doctor,rm-time-check,rm-vision-qa} "$work/.claude/skills/"
 cd "$work"
+# 只在仿真副本里量 track 内部两处解算调用，避免重复运行 PnP。
+tracker=vision/tracking/ArmorTracker.cpp
+test "$(grep -c '^ *solver_->solve(armor);$' "$tracker")" = 2
+sed -i '1i #include <chrono>\nstd::chrono::steady_clock::duration sim_solve_time{};
+  s/^ *solver_->solve(armor);$/const auto solve_start = std::chrono::steady_clock::now();\n&\nsim_solve_time += std::chrono::steady_clock::now() - solve_start;/' "$tracker"
 cat >> CMakeLists.txt <<'EOF'
 
 add_executable(rm_sim .claude/skills/rm-vision-doctor/Simulate.cpp)

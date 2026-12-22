@@ -53,39 +53,20 @@ namespace auto_aim
 
   std::string Tracker::state() const { return state_; }
 
-  // ============================================================================
-  // 【三个 track 方法的区别 —— 本文件最容易看晕的地方】
-  //
-  // 三者主体流程几乎一样（滤颜色 -> 排序 -> set/update -> 状态机 -> 健康检查），
-  // 但适用场合不同，**只有一个能离线用**：
-  //
-  //   sb_track  (:49)  哨兵专用。**唯一真正按 ArmorPriority 排序**的（:90）。
-  //                     开头就解引用 gimbal_（:55-60），离线不可用。
-  //   track     (:126)  上场步兵用。多一段"按右键切换/锁定目标"的逻辑。
-  //                     开头同样要 gimbal_（:130-135），离线不可用。
-  //   test_track        保留的无云台接口，当前没有程序调用；
-  //                     代价是拿不到下位机状态，enemy_color 只能用 yaml 里写死的值。
-  //
-  // 另外两处差异容易踩坑：
-  //   1. 按优先级排序那行只有 sb_track 是活的，track(:165-166) 和 test_track(:264-265) 都被注释掉了。
-  //      加上 Armor::priority 从未被赋值（见 detection/ArmorData.hpp），所以"优先级"目前形同虚设。
-  //   2. enemy_color 为 "auto" 时的红蓝映射，sb_track(:61) 与 track(:136) **是相反的**：
-  //      一处 (g.enemy_color==0)?blue:red，另一处 ?red:blue，其中至少有一个是错的。
-  //      但这要接 C 板才能验证，离线看不出来，故只记录、不动手改。
-  // ============================================================================
-  std::list<Target> Tracker::sb_track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t, bool cam_is_short, bool use_enemy_color)
+  // 三个入口不能互换：仅 sb_track 按优先级排序，auto 颜色映射与 track 相反；
+  // 仅 track 处理模式切换；test_track 不接收状态样本。
+  std::list<Target> Tracker::sb_track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
+                                     std::optional<TrackSample> sample, bool cam_is_short, bool use_enemy_color)
   {
     auto dt = tools::delta_time(t, last_timestamp_);
     last_timestamp_ = t;
 
-    // TODO
-    if (gimbal_ == nullptr)
+    if (!sample)
     {
-      tools::logger()->error("[Tracker] gimbal_不能为空指针，请先调用set_gimbal()设置云台指针");
+      tools::logger()->error("[Tracker] 缺少跟踪状态样本");
       return {};
     }
-    io::GimbalState g = gimbal_->state();
-    if (enemy_color_str_ == "auto") enemy_color_ = (g.enemy_color == 0) ? Color::blue : Color::red;
+    if (enemy_color_str_ == "auto") enemy_color_ = (sample->enemy_color == 0) ? Color::blue : Color::red;
 
     target_.cam_is_short = cam_is_short;
 
@@ -145,17 +126,17 @@ namespace auto_aim
     return targets;
   }
 
-  std::list<Target> Tracker::track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t, bool cam_is_short, bool use_enemy_color)
+  std::list<Target> Tracker::track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
+                                  std::optional<TrackSample> sample, bool cam_is_short, bool use_enemy_color)
   {
     auto dt = tools::delta_time(t, last_timestamp_);
     last_timestamp_ = t;
-    if (gimbal_ == nullptr)
+    if (!sample)
     {
-      tools::logger()->error("[Tracker] gimbal_不能为空指针，请先调用set_gimbal()设置云台指针");
+      tools::logger()->error("[Tracker] 缺少跟踪状态样本");
       return {};
     }
-    io::GimbalState g = gimbal_->state();
-    if (enemy_color_str_ == "auto") enemy_color_ = (g.enemy_color == 0) ? Color::red : Color::blue;
+    if (enemy_color_str_ == "auto") enemy_color_ = (sample->enemy_color == 0) ? Color::red : Color::blue;
 
     target_.cam_is_short = cam_is_short;
 
@@ -184,7 +165,7 @@ namespace auto_aim
 
     bool found = 0;
 
-    const bool mode_switch_0to1 = last_mode_was_zero_ && g.mode == 1;
+    const bool mode_switch_0to1 = last_mode_was_zero_ && sample->mode == 1;
     //按下右键时，mouse为1则跟随上一次的目标，不按则瞄准最近的装甲板
     if (!mode_switch_0to1)
     {
@@ -221,7 +202,7 @@ namespace auto_aim
         }
       }
     }
-    last_mode_was_zero_ = (g.mode == 0);
+    last_mode_was_zero_ = (sample->mode == 0);
     // found = set_target(armors, t);
 
     state_machine(found);

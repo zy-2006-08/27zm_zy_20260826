@@ -3,17 +3,25 @@
 
 #include <Eigen/Dense>
 #include <chrono>
+#include <cstdint>
 #include <list>
+#include <optional>
 #include <string>
 
 #include "vision/detection/ArmorData.hpp"
-#include "hardware/gimbal/gimbal.hpp"
 #include "vision/tracking/PoseSolver.hpp"
 #include "TargetMotion.hpp"
 #include "tools/thread_safe_queue.hpp"
 
 namespace auto_aim
 {
+  // 同一次状态读取的两个字节。没有数据源时传 nullopt，模式 0 是有效值。
+  struct TrackSample
+  {
+    std::uint8_t enemy_color;
+    std::uint8_t mode;
+  };
+
   class Tracker
   {
     public:
@@ -21,19 +29,19 @@ namespace auto_aim
 
     std::string state() const;
 
-    std::list<Target> sb_track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t, bool cam_is_short = true, bool use_enemy_color = true);
+    std::list<Target> sb_track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
+                               std::optional<TrackSample> sample, bool cam_is_short = true, bool use_enemy_color = true);
 
-    std::list<Target> track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t, bool cam_is_short = true, bool use_enemy_color = true);
+    std::list<Target> track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
+                            std::optional<TrackSample> sample, bool cam_is_short = true, bool use_enemy_color = true);
 
     std::list<Target> test_track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t, bool cam_is_short = true, bool use_enemy_color = true);
 
     inline void setSolver(Solver * solver__) { this->solver_ = solver__; }
-    void set_gimbal(io::Gimbal * gimbal) { gimbal_ = gimbal; }
     inline size_t get_update_count() { return this->target_.update_count_; }
 
     private:
     Solver * solver_;
-    io::Gimbal * gimbal_ = nullptr;  // 新增一个云台指针，默认为空
     Color enemy_color_;
     std::string enemy_color_str_;
     int min_detect_count_;

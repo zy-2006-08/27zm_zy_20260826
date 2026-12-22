@@ -3,6 +3,7 @@
 #include <regex>
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
+#include "hardware/gimbal/gimbal.hpp"
 #include "src/FrameTiming.hpp"
 #include "vision/detection/YoloSelector.hpp"
 #include "vision/tracking/ArmorTracker.hpp"
@@ -34,7 +35,6 @@ int main(int argc, char ** argv)
   Solver solver(config);
   solver.set_R_gimbal2world(*q);
   Tracker tracker(config, &solver);
-  tracker.set_gimbal(&gimbal);
   Planner planner(config);
   std::ofstream log("frames.tsv");
   std::ofstream timings("stages.tsv");
@@ -69,7 +69,8 @@ int main(int argc, char ** argv)
     }
     sim_solve_time = {};
     const auto track_start = Clock::now();
-    const auto targets = tracker.track(armors, t);
+    const auto track_state = gimbal.state();
+    const auto targets = tracker.track(armors, t, TrackSample{track_state.enemy_color, track_state.mode});
     const auto track_time = Clock::now() - track_start;
     log << '\t' << boxes << '\t' << tracker.state();
     if (!armors.empty()) {

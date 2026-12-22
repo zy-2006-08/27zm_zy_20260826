@@ -21,7 +21,8 @@ def apply(overlay: Path):
         return text
 
     detect = 'auto armors = yolo.detect(img);'
-    track = 'auto targets = tracker.track(armors, t);'
+    track = '''const auto track_state = gimbal.state();
+    auto targets = tracker.track(armors, t, auto_aim::TrackSample{track_state.enemy_color, track_state.mode});'''
     robot = edit(main, [
         ('#include <chrono>', '#include "Metrics.hpp"\n#include <chrono>'),
         ('io::Camera camera(config_path);', 'quality::Recorder recorder;\n  io::Camera camera(config_path);'),

@@ -26,6 +26,8 @@ def bundle(out, sn, port):
         dest.write_text(text)
         diff.extend(difflib.unified_diff(original.splitlines(True), text.splitlines(True), 'a/'+name, 'b/'+name))
 
+    track = '''const auto track_state = gimbal.state();
+    auto targets = tracker.track(armors, t, auto_aim::TrackSample{track_state.enemy_color, track_state.mode});'''
     change('src/RobotMain.cpp', [
         ('const bool clock_debug = cfg["clock_sync_debug"].as<bool>(false);', 'const bool clock_debug = false;'),
         ('if (!quit) gimbal.probe_clock();', 'std::abort();'),
@@ -35,9 +37,9 @@ def bundle(out, sn, port):
   int aligned_count = 0, missed = 0, seen = 0, locked = 0;
   while (!exiter.exit() && frame_timing::Clock::now() < until)'''),
         ('++dropped;', '++dropped; ++missed;'),
-        ('auto targets = tracker.track(armors, t);', '''++aligned_count;
+        (track, f'''++aligned_count;
     if (!armors.empty()) ++seen;
-    auto targets = tracker.track(armors, t);
+    {track}
     if (!targets.empty() && tracker.state() == "tracking") ++locked;'''),
         ('cv::imshow("reprojection", img);', '// Headless bench.'), ('auto key = cv::waitKey(1);', 'const int key = -1;'),
         ('if (plan_thread.joinable()) plan_thread.join();', '''if (plan_thread.joinable()) plan_thread.join();

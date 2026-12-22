@@ -98,7 +98,6 @@ int main(int argc, char * argv[])
                                                     // 已知装甲板在图像上的 4 个角点（像素坐标），已知装甲板的真实物理尺寸（比如 135mm × 55mm），已知相机的内参矩阵和畸变系数（标定标出来的），就能反算出"这块装甲板在相机前方多远、偏左偏右多少、朝向如何"。这个过程叫 PnP（Perspective-n-Point）。
   auto_aim::Tracker tracker(config_path, &solver);  //创建跟踪器，并把 solver 的地址交给它（&solver 取地址，跟 C 一样），因为跟踪器需要用解算器把装甲板转成世界坐标。
                                                     // 跟踪器干什么：识别器每帧只告诉你"这一帧看到了几块板，各在哪"。跟踪器负责把连续多帧的观测串成"同一辆车的运动轨迹"，并用 EKF（扩展卡尔曼滤波） 估计出这辆车的完整状态：中心位置、速度、自转角度、自转角速度、半径。
-  tracker.set_gimbal(&gimbal);                      //把云台对象也给跟踪器，它需要读云台状态（比如敌方颜色，好过滤掉自己队友的板）。
 
   auto_aim::Planner planner(config_path);  //创建规划器。它干两件事：
                                            // 弹道解算：子弹飞行有时间、有重力下坠、有空气阻力。所以不能瞄"目标现在在哪"，要瞄"子弹飞到那儿时目标会在哪"。这里用 MPC（模型预测控制）解出一条云台运动轨迹。
@@ -382,7 +381,8 @@ int main(int argc, char * argv[])
     //
     auto armors = yolo.detect(img);            //识别装甲板。返回 std::list<Armor> —— 这一帧找到的所有装甲板的链表。
 
-    auto targets = tracker.track(armors, t);
+    const auto track_state = gimbal.state();
+    auto targets = tracker.track(armors, t, auto_aim::TrackSample{track_state.enemy_color, track_state.mode});
     // 在绘图和日志前通知规划线程，发送前复查时拒绝上一条轨迹的结果。
     publication.track(targets.empty() ? 0 : targets.front().track_id());
     const auto tracked = frame_timing::Clock::now();

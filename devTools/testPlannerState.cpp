@@ -272,6 +272,8 @@ int main(int argc, char ** argv)
   low_tower.tower_armor_hs[1] = {true, -.3};
   low_tower.tower_armor_hs[2] = {true, -.4};
   const auto fallback = sample(tower, low_tower, 140);
+  check(fallback.yaw_vel == 0 && fallback.yaw_acc == 0 && fallback.pitch_vel == 0 && fallback.pitch_acc == 0,
+        "outpost fallback clears both axes' velocity and acceleration");
   check(fallback.control && !fallback.fire && std::abs(tower.debug_xyza.z() + .4) < 1e-9,
         "unready outpost stays inhibited with all three heights negative");
 

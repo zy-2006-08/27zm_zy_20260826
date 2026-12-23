@@ -25,8 +25,8 @@ namespace auto_aim
   Planner::Planner(const std::string & config_path)
   {
     auto yaml = tools::load(config_path);
-    yaw_offset_ = tools::read<double>(yaml, "yaw_offset") / 57.3;
-    pitch_offset_ = tools::read<double>(yaml, "pitch_offset") / 57.3;
+    vehicle_.yaw_offset = tools::read<double>(yaml, "yaw_offset") / 57.3;
+    vehicle_.pitch_offset = tools::read<double>(yaml, "pitch_offset") / 57.3;
     target_dist_error_ = tools::read<double>(yaml, "target_dist_error");
     decision_speed_ = tools::read<double>(yaml, "decision_speed");
     high_speed_delay_time_ = tools::read<double>(yaml, "high_speed_delay_time");
@@ -36,21 +36,21 @@ namespace auto_aim
     tower_and_base_armor_tolerance_ = tools::read<double>(yaml, "tower_and_base_armor_tolerance_");
     leaving_angle_ = tools::read<double>(yaml, "leaving_angle") / 57.3;
 
-    fire_extra_delay_ = tools::read<double>(yaml, "fire_extra_delay");
+    legacy_.extra_delay = tools::read<double>(yaml, "fire_extra_delay");
     fire_exit_scale_ = yaml["fire_exit_scale"] ? yaml["fire_exit_scale"].as<double>() : 1.0;
     fire_confirm_time_ = yaml["fire_confirm_time"] ? yaml["fire_confirm_time"].as<double>() : 0.0;
     fire_max_duration_ = yaml["fire_max_duration"] ? yaml["fire_max_duration"].as<double>() : 0.0;
     fire_center_ratio_ = yaml["fire_center_ratio"] ? yaml["fire_center_ratio"].as<double>() : 1.0;
 
     // 只保留当前使用的距离表。缺项或两点太近时拒绝启动，不静默切到另一套延迟。
-    shoot_latency_near_ = tools::read<double>(yaml, "shoot_latency_near");
-    shoot_latency_far_ = tools::read<double>(yaml, "shoot_latency_far");
-    shoot_latency_near_dist_ = tools::read<double>(yaml, "shoot_latency_near_dist");
-    shoot_latency_far_dist_ = tools::read<double>(yaml, "shoot_latency_far_dist");
-    if (!std::isfinite(fire_extra_delay_) || !std::isfinite(shoot_latency_near_) ||
-        !std::isfinite(shoot_latency_far_) || !std::isfinite(shoot_latency_near_dist_) ||
-        !std::isfinite(shoot_latency_far_dist_) ||
-        std::abs(shoot_latency_far_dist_ - shoot_latency_near_dist_) <= 0.1)
+    legacy_.near_delay = tools::read<double>(yaml, "shoot_latency_near");
+    legacy_.far_delay = tools::read<double>(yaml, "shoot_latency_far");
+    legacy_.near_dist = tools::read<double>(yaml, "shoot_latency_near_dist");
+    legacy_.far_dist = tools::read<double>(yaml, "shoot_latency_far_dist");
+    if (!std::isfinite(legacy_.extra_delay) || !std::isfinite(legacy_.near_delay) ||
+        !std::isfinite(legacy_.far_delay) || !std::isfinite(legacy_.near_dist) ||
+        !std::isfinite(legacy_.far_dist) ||
+        std::abs(legacy_.far_dist - legacy_.near_dist) <= 0.1)
       throw std::invalid_argument("AutoAim: invalid fire delay or distance table");
 
     high_spin_armor_tolerance_ = yaml["high_spin_armor_tolerance"] ? yaml["high_spin_armor_tolerance"].as<double>() : 0.0;
@@ -76,43 +76,43 @@ namespace auto_aim
       tools::logger()->info("[Planner] 转速滤波 {:.2f}s，进入/退出高速 {:.2f}/{:.2f} rad/s",
                             spin_select_tau_, spin_enter_high_, spin_exit_high_);
     if (yaml["low_speed_yaw_step_limit_deg"])
-      low_speed_yaw_step_limit_ = yaml["low_speed_yaw_step_limit_deg"].as<double>() / 57.3;
+      vehicle_.yaw_step_limit = yaml["low_speed_yaw_step_limit_deg"].as<double>() / 57.3;
     // 可选键, 缺省 = A 版行为(每周期限幅)
-    low_speed_yaw_limit_switch_only_ = yaml["low_speed_yaw_limit_switch_only"] ? yaml["low_speed_yaw_limit_switch_only"].as<bool>() : false;
+    legacy_.switch_only = yaml["low_speed_yaw_limit_switch_only"] ? yaml["low_speed_yaw_limit_switch_only"].as<bool>() : false;
     if (yaml["low_speed_yaw_switch_jump_deg"])
-      low_speed_yaw_switch_jump_ = yaml["low_speed_yaw_switch_jump_deg"].as<double>() / 57.3;
-    low_speed_yaw_step_follow_center_ = yaml["low_speed_yaw_step_follow_center"] ? yaml["low_speed_yaw_step_follow_center"].as<bool>() : false;
-    low_speed_yaw_vel_follow_cmd_ = yaml["low_speed_yaw_vel_follow_cmd"] ? yaml["low_speed_yaw_vel_follow_cmd"].as<bool>() : false;
-    if (low_speed_yaw_vel_follow_cmd_)
+      legacy_.switch_jump = yaml["low_speed_yaw_switch_jump_deg"].as<double>() / 57.3;
+    legacy_.step_follow_center = yaml["low_speed_yaw_step_follow_center"] ? yaml["low_speed_yaw_step_follow_center"].as<bool>() : false;
+    legacy_.vel_follow_cmd = yaml["low_speed_yaw_vel_follow_cmd"] ? yaml["low_speed_yaw_vel_follow_cmd"].as<bool>() : false;
+    if (legacy_.vel_follow_cmd)
       tools::logger()->warn("[Planner] 低速限幅时 yaw 速度前馈 = 指令自己的角速度(不再清零), 仅平移(不在转)时生效");
-    if (yaml["low_speed_yaw_follow_min_speed"]) low_speed_yaw_follow_min_speed_ = yaml["low_speed_yaw_follow_min_speed"].as<double>();
-    if (yaml["low_speed_yaw_follow_gain"]) low_speed_yaw_follow_gain_ = yaml["low_speed_yaw_follow_gain"].as<double>();
-    if (low_speed_yaw_step_follow_center_)
+    if (yaml["low_speed_yaw_follow_min_speed"]) legacy_.follow_min_speed = yaml["low_speed_yaw_follow_min_speed"].as<double>();
+    if (yaml["low_speed_yaw_follow_gain"]) legacy_.follow_gain = yaml["low_speed_yaw_follow_gain"].as<double>();
+    if (legacy_.step_follow_center)
       tools::logger()->warn("[Planner] 低速 yaw 限幅跟随车中心方位变化(平移时不被钉住), 仅平移(不在转)时生效");
     if (yaml["low_speed_yaw_spin_vyaw"])
       low_speed_yaw_spin_vyaw_ = yaml["low_speed_yaw_spin_vyaw"].as<double>();
     if (yaml["low_speed_yaw_spin_hold"])
-      low_speed_yaw_spin_hold_ = yaml["low_speed_yaw_spin_hold"].as<double>();
+      legacy_.spin_hold = yaml["low_speed_yaw_spin_hold"].as<double>();
     if (yaml["low_speed_yaw_vel_limit_deg"])
-      low_speed_yaw_vel_limit_ = yaml["low_speed_yaw_vel_limit_deg"].as<double>() / 57.3;
+      vehicle_.yaw_vel_limit = yaml["low_speed_yaw_vel_limit_deg"].as<double>() / 57.3;
     high_spin_center_vel_ff_ = yaml["high_spin_center_vel_ff"] ? yaml["high_spin_center_vel_ff"].as<bool>() : false;
     if (yaml["high_spin_center_ff_min_speed"])
       high_spin_center_ff_min_speed_ = yaml["high_spin_center_ff_min_speed"].as<double>();
     if (high_spin_center_vel_ff_)
       tools::logger()->warn("[Planner] 高速反陀螺+平移: yaw 速度前馈 = 车中心方位角速度(车速 >= {:.2f}m/s, 上限 {:.0f} deg/s)",
-                            high_spin_center_ff_min_speed_, low_speed_yaw_vel_limit_ * 57.3);
-    high_spin_left_shift_ = yaml["high_spin_left_shift"] ? yaml["high_spin_left_shift"].as<double>() : 0.0;
+                            high_spin_center_ff_min_speed_, vehicle_.yaw_vel_limit * 57.3);
+    legacy_.high_spin_left_shift = yaml["high_spin_left_shift"] ? yaml["high_spin_left_shift"].as<double>() : 0.0;
     if (yaml["high_spin_left_shift_min_speed"])
-      high_spin_left_shift_min_speed_ = yaml["high_spin_left_shift_min_speed"].as<double>();
-    if (high_spin_left_shift_ != 0.0)
+      legacy_.high_spin_left_shift_min_speed = yaml["high_spin_left_shift_min_speed"].as<double>();
+    if (legacy_.high_spin_left_shift != 0.0)
       tools::logger()->warn("[Planner] 高速小陀螺+往左平移: 开火窗口往右挪 {:.1f}mm(往左横向车速 >= {:.2f}m/s)",
-                            high_spin_left_shift_ * 1000.0, high_spin_left_shift_min_speed_);
+                            legacy_.high_spin_left_shift * 1000.0, legacy_.high_spin_left_shift_min_speed);
     trans_fire_speed_ = yaml["trans_fire_speed"] ? yaml["trans_fire_speed"].as<double>() : 0.3;
     fire_brake_decel_ = yaml["fire_brake_decel"] ? yaml["fire_brake_decel"].as<double>() : 0.0;
     fire_brake_hold_ = yaml["fire_brake_hold"] ? yaml["fire_brake_hold"].as<double>() : 0.15;
     fire_decel_ratio_ = yaml["fire_decel_ratio"] ? yaml["fire_decel_ratio"].as<double>() : 0.0;
     fire_decel_window_ = yaml["fire_decel_window"] ? yaml["fire_decel_window"].as<double>() : 0.1;
-    fire_cmd_gimbal_tol_ = yaml["fire_cmd_gimbal_tol_deg"] ? yaml["fire_cmd_gimbal_tol_deg"].as<double>() / 57.3 : 0.0;
+    vehicle_.cmd_gimbal_tol = yaml["fire_cmd_gimbal_tol_deg"] ? yaml["fire_cmd_gimbal_tol_deg"].as<double>() / 57.3 : 0.0;
     fire_trans_aim_tol_ = yaml["fire_trans_aim_tol_deg"] ? yaml["fire_trans_aim_tol_deg"].as<double>() / 57.3 : 0.0;
     if (yaml["fire_trans_hold_scale"]) fire_trans_hold_scale_ = std::max(1.0, yaml["fire_trans_hold_scale"].as<double>());
     trans_accel_gain_ = yaml["trans_accel_gain"] ? yaml["trans_accel_gain"].as<double>() : 0.0;
@@ -135,11 +135,11 @@ namespace auto_aim
     if (trans_accel_gain_ > 0.0)
       tools::logger()->warn("[Planner] 平移加速度补偿: gain={:.2f} 窗口 {:.0f}ms 上限 {:.1f}m/s2 额外时间 {:.0f}ms",
                             trans_accel_gain_, trans_accel_window_ * 1e3, trans_accel_max_, trans_accel_extra_time_ * 1e3);
-    if (low_speed_yaw_limit_switch_only_)
+    if (legacy_.switch_only)
       tools::logger()->warn("[Planner] 低速 yaw 限幅只在换板时生效(第二版): 换板跳变阈值 {:.2f} deg, |vyaw|>={:.2f}rad/s 走 A 版(保持 {:.2f}s), 速度前馈上限 {:.0f} deg/s",
-                            low_speed_yaw_switch_jump_ * 57.3, low_speed_yaw_spin_vyaw_, low_speed_yaw_spin_hold_, low_speed_yaw_vel_limit_ * 57.3);
+                            legacy_.switch_jump * 57.3, low_speed_yaw_spin_vyaw_, legacy_.spin_hold, vehicle_.yaw_vel_limit * 57.3);
 
-    tools::logger()->warn("[Planner] 调车配置，附加延迟 {:.1f}ms；规划器不提供硬件禁发保护", fire_extra_delay_ * 1e3);
+    tools::logger()->warn("[Planner] 调车配置，附加延迟 {:.1f}ms；规划器不提供硬件禁发保护", legacy_.extra_delay * 1e3);
 
     const auto max_yaw_acc = tools::read<double>(yaml, "max_yaw_acc");
     const auto q_yaw = tools::read<std::array<double, 2>>(yaml, "Q_yaw");

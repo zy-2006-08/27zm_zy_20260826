@@ -104,24 +104,22 @@ namespace auto_aim
       return {false};
     }
 
-    // 轨迹采样不覆盖本周期的结果。先求解，再按跟随规则和前哨站保护修正。
-    Plan plan = solve_mpc(traj, aim.yaw_pitch(0));
-    debug_xyza = aim.xyza;
-    follow_target(plan, target, aim);
-    const bool outpost_ready = check_outpost(plan, target);
+    // 即使最终用备用角度，也要先推进求解器和跟随历史。
+    const Motion mpc = solve_mpc(traj, aim.yaw_pitch(0));
+    const Motion followed = follow_target(mpc, target, aim);
+    const bool outpost_ready = target.name != ArmorName::outpost ||
+                               (target.ekf_x()(5) <= 0.09 && target.update_count_ >= 500);
+    const auto output_aim = outpost_ready ? aim : outpost_aim(target, 100000);
+    const Motion output = outpost_ready ? followed : Motion::angles_only(output_aim);
+    debug_xyza = output_aim.xyza;
 
-    // 只把判定时刻再往后推；距离表区间外仍按原斜率外推，结果不低于零。
-    const double k = (min_dist - shoot_latency_near_dist_) / (shoot_latency_far_dist_ - shoot_latency_near_dist_);
-    const double shoot_delay = std::max(0.0, shoot_latency_near_ + k * (shoot_latency_far_ - shoot_latency_near_));
-    target.predict(fire_extra_delay_ + shoot_delay);
-    const auto decision = check_fire(target, aim.spin_armor_id, gimbal_yaw / 57.3 - yaw_offset_,
-                                     tools::limit_rad(plan.yaw - yaw_offset_), outpost_ready);
-    plan.target_yaw = decision.target_yaw + yaw_offset_;
-    plan.fire = decision.fire;
-    if (restarting) plan.fire = false;
-    if (spin_high_settle_time_ > 0.0 && spin_high_now &&
-        tools::delta_time(spin_now_t, spin_high_since_) < spin_high_settle_time_)
-      plan.fire = false;
+    // 只推进判定时刻。判定读最终指令，但板号仍来自原先的选择。
+    target.predict(legacy_.decision_delay(min_dist));
+    const auto decision = check_fire(target, aim.spin_armor_id, gimbal_yaw / 57.3 - vehicle_.yaw_offset,
+                                     tools::limit_rad(output.yaw.angle - vehicle_.yaw_offset), outpost_ready);
+    const bool entering_high = spin_high_settle_time_ > 0.0 && spin_high_now &&
+                               tools::delta_time(spin_now_t, spin_high_since_) < spin_high_settle_time_;
+    bool speed_unsettled = false;
     // 高速刚开始时 vyaw 还在 3->5->8->10 快速变化，fly_time 预测目标也随之跳变。
     // 只有高速状态和 vyaw 同时稳定一段时间，才允许第一发，避免启动阶段的提前/错相位弹。
     if (spin_vyaw_settle_time_ > 0.0 && spin_vyaw_stable_band_ > 0.0 && spin_high_now)
@@ -131,11 +129,20 @@ namespace auto_aim
         spin_vyaw_at_stable_start_ = spin_select_vyaw_;
         spin_vyaw_stable_since_ = spin_now_t;
       }
-      if (tools::delta_time(spin_now_t, spin_vyaw_stable_since_) < spin_vyaw_settle_time_)
-        plan.fire = false;
+      speed_unsettled = tools::delta_time(spin_now_t, spin_vyaw_stable_since_) < spin_vyaw_settle_time_;
     }
 
-    return plan;
+    const bool fire = decision.fire && !restarting && !entering_high && !speed_unsettled;
+    return {true, fire, float(decision.target_yaw + vehicle_.yaw_offset), float(traj(2, HALF_HORIZON)),
+            output.yaw.angle, output.yaw.velocity, output.yaw.acceleration,
+            output.pitch.angle, output.pitch.velocity, output.pitch.acceleration};
+  }
+
+  double Planner::LegacyCompensation::decision_delay(double distance) const
+  {
+    // 区间外仍按原斜率外推；只对距离表部分取非负值。
+    const double k = (distance - near_dist) / (far_dist - near_dist);
+    return extra_delay + std::max(0.0, near_delay + k * (far_delay - near_delay));
   }
 
   void Planner::update_spin_select(const Target & target)

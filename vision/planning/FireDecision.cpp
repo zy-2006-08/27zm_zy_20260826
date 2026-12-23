@@ -104,7 +104,7 @@ namespace auto_aim
     }
 
     // 平移时按指令判窗口，但仍要求云台跟上指令。
-    const bool check_gimbal = translating && fire_cmd_gimbal_tol_ > 0.0;
+    const bool check_gimbal = translating && vehicle_.cmd_gimbal_tol > 0.0;
     const double fire_gimbal_yaw = check_gimbal ? command_yaw : gimbal_yaw;
 
     if (target.name == ArmorName::base || target.name == ArmorName::outpost) shoot_range = tower_and_base_armor_tolerance_;
@@ -127,13 +127,13 @@ namespace auto_aim
     //   要等板再往左多转一点(板在云台左边)才开火, 落点相对板往右移。
     //   只在 high_spin 且往左横向车速 >= high_spin_left_shift_min_speed 时生效;
     //   原地小陀螺 / 往右平移 / 慢速 / 不转 完全不变。v_lat > 0 = 往左(yaw 增大 = 左)。
-    if (high_spin && high_spin_left_shift_ != 0.0)
+    if (high_spin && legacy_.high_spin_left_shift != 0.0)
     {
       const double v_lat_s = -ekf_x[1] * std::sin(center_yaw) + ekf_x[3] * std::cos(center_yaw);
-      if (v_lat_s >= high_spin_left_shift_min_speed_)
+      if (v_lat_s >= legacy_.high_spin_left_shift_min_speed)
       {
         const double dist_s = std::max(0.5, std::hypot(target_armor_xyza(0), target_armor_xyza(1)));
-        const double sh = high_spin_left_shift_ / dist_s;  // rad, 正 = 落点往右
+        const double sh = legacy_.high_spin_left_shift / dist_s;  // rad, 正 = 落点往右
         allow_fire_ang_max += sh;
         allow_fire_ang_min += sh;
       }
@@ -148,7 +148,7 @@ namespace auto_aim
     const bool in_window = dual_angle ? std::abs(delta) <= half_window
                                       : delta < allow_fire_ang_max && delta > allow_fire_ang_min;
     const double d_gim = tools::limit_rad(command_yaw - gimbal_yaw);
-    const bool cmd_gimbal_far = check_gimbal && std::abs(d_gim) > fire_cmd_gimbal_tol_ * hold;
+    const bool cmd_gimbal_far = check_gimbal && std::abs(d_gim) > vehicle_.cmd_gimbal_tol * hold;
     const bool switching = fire_now_t < fire_block_until_t_;
     const bool spent = low_speed && fire_spent_;
     bool suggest_fire = in_window && !cmd_gimbal_far && !switching && !braking && !spent && outpost_ready;

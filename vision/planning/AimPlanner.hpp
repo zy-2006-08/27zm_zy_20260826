@@ -70,10 +70,22 @@ namespace auto_aim
     AimResult aim_point(const Target & target, double bullet_speed) const;
     AimResult outpost_aim(const Target & target, double bullet_speed) const;
     Trajectory make_trajectory(Target target, double yaw0, double bullet_speed) const;
-    Plan solve_mpc(const Trajectory & trajectory, double yaw0);
+    struct AxisCommand
+    {
+      float angle, velocity, acceleration;
+    };
+    struct Motion
+    {
+      AxisCommand yaw, pitch;
+
+      static Motion angles_only(const AimResult & aim)
+      {
+        return {{float(aim.yaw_pitch(0)), 0, 0}, {float(aim.yaw_pitch(1)), 0, 0}};
+      }
+    };
+    Motion solve_mpc(const Trajectory & trajectory, double yaw0);
     static bool armor_yaw_changed(double current, double previous);
-    void follow_target(Plan & plan, const Target & target, const AimResult & aim);
-    bool check_outpost(Plan & plan, const Target & target);
+    Motion follow_target(Motion motion, const Target & target, const AimResult & aim);
     struct FireDecision
     {
       bool fire;
@@ -82,15 +94,39 @@ namespace auto_aim
     FireDecision check_fire(const Target & target, int spin_armor_id, double gimbal_yaw,
                             double command_yaw, bool outpost_ready);
 
-    double yaw_offset_;
-    double pitch_offset_;
+    // 换车核对项。另两个加速度上限只在构造求解器时使用。
+    struct VehicleSettings
+    {
+      double yaw_offset, pitch_offset;  // rad
+      double yaw_step_limit = 1.0 / 57.3;  // rad/次
+      double yaw_vel_limit = 60.0 / 57.3;  // rad/s，两档共用，0 不限
+      double cmd_gimbal_tol = 0.0;  // rad，平移时的指令与反馈容差
+    } vehicle_;
+
+    // 旧车经验值，不是硬件常数。键名与来源见 doc/规划器换车核对表.md。
+    struct LegacyCompensation
+    {
+      double extra_delay, near_delay, far_delay;  // s
+      double near_dist, far_dist;  // m
+      double decision_delay(double distance) const;
+
+      bool switch_only = false;
+      double switch_jump = 0.5 / 57.3;  // rad
+      double spin_hold = 0.3;  // s
+      bool step_follow_center = false;
+      bool vel_follow_cmd = false;
+      double follow_min_speed = 0.5;  // m/s
+      double follow_gain = 1.5;
+      double high_spin_left_shift = 0.0;  // m
+      double high_spin_left_shift_min_speed = 0.5;  // m/s
+    } legacy_;
+
     double target_dist_error_;
     double low_speed_delay_time_, high_speed_delay_time_, decision_speed_;
     double small_armor_tolerance, big_armor_tolerance;
     double tower_and_base_armor_tolerance_;
     double leaving_angle_;  // 反陀螺: 当前板转过正对位置多少度后切到下一块(rad), 读 yaml leaving_angle
 
-    double fire_extra_delay_;  // s，历史附加量，不是实测链路延迟
     // 开火迟滞 + 进窗确认(yaml fire_exit_scale / fire_confirm_time, 均可缺省)
     double fire_exit_scale_ = 1.0;    // 开火后窗口放宽倍数, 1.0 = 无迟滞(原行为)
     double fire_confirm_time_ = 0.0;  // s，低速确认时间；即使为零也需要第二次观测。
@@ -107,8 +143,6 @@ namespace auto_aim
     std::chrono::steady_clock::time_point fire_started_t_{};
     bool fire_spent_ = false;          // 低速: 本块板已开过一次火, 换板/丢目标前不再开火
     double fire_center_ratio_ = 1.0;   // 低速起火窗口相对开火窗口的比例, 1.0 = 不收窄
-    double shoot_latency_near_ = 0.0, shoot_latency_far_ = 0.0;            // s
-    double shoot_latency_near_dist_ = 2.0, shoot_latency_far_dist_ = 4.0;  // m
     double high_spin_armor_tolerance_ = 0.0;  // m, 高速反陀螺小板开火窗口宽度, 0 = 沿用 small_armor_tolerance
     double high_spin_armor_tolerance_slow_ = 0.0;  // m, 高速分支慢端(<= vyaw_slow)窗口, 0 = 不插值
     double high_spin_window_vyaw_slow_ = 3.0;      // rad/s, 这个转速及以下用宽窗口
@@ -133,25 +167,12 @@ namespace auto_aim
     std::chrono::steady_clock::time_point spin_select_t_{};
     static constexpr double kSpinThreshold = 90. / 57.3;  // 快慢分界, 与原代码一致
 
-    // 低速换板时限制视觉 yaw 指令单周期跳变，避免新旧装甲板切换造成甩过再回正。
-    double low_speed_yaw_step_limit_ = 1.0 / 57.3;
     bool yaw_command_initialized_ = false;
     double last_yaw_command_ = 0.0;
     std::chrono::steady_clock::time_point last_yaw_command_t_{};
-    // ★2026-10-07 只在换板时限幅(yaml low_speed_yaw_limit_switch_only, 缺省关 = A 版行为)
-    bool low_speed_yaw_limit_switch_only_ = false;
-    double low_speed_yaw_switch_jump_ = 0.5 / 57.3;  // 换板信号下单周期跳变超过它才限
     double low_speed_yaw_spin_vyaw_ = 0.6;           // rad/s, |vyaw| 超过它算在转, 走 A 版
-    bool low_speed_yaw_step_follow_center_ = false;  // 限幅加上车中心方位角变化(平移时不被钉住)
-    bool low_speed_yaw_vel_follow_cmd_ = false;      // 限幅时前馈 = 指令自己的角速度(而不是 0)
-    double low_speed_yaw_follow_min_speed_ = 0.5;    // m/s, 车速低于它不放宽(小陀螺完全 A 版)
-    double low_speed_yaw_follow_gain_ = 1.5;         // 放宽量 = 车中心方位角速度 x 周期 x gain(留余量给提前量变化)
-    double low_speed_yaw_spin_hold_ = 0.3;           // s, 转速掉下去后保持 A 版这么久再放开
-    double low_speed_yaw_vel_limit_ = 60.0 / 57.3;   // 放开路径的 yaw 速度前馈上限, 0 = 不限
     bool high_spin_center_vel_ff_ = false;           // 高速反陀螺+平移: yaw 速度前馈 = 车中心方位角速度(原来 0)
     double high_spin_center_ff_min_speed_ = 0.3;     // m/s, 车速低于它不发(原地高速小陀螺完全原行为)
-    double high_spin_left_shift_ = 0.0;              // m, 高速+往左平移时开火窗口往右挪多少(正 = 落点右移), 0 = 关
-    double high_spin_left_shift_min_speed_ = 0.5;    // m/s, 往左的横向车速低于它不挪(原地小陀螺不变)
     std::chrono::steady_clock::time_point last_spin_seen_t_{};
     double trans_fire_speed_ = 0.3;       // m/s, 车速超过它算平移
     double fire_brake_decel_ = 0.0;       // m/s^2, 50ms 内减速超过它算急刹, 0 = 关
@@ -161,7 +182,6 @@ namespace auto_aim
     double fire_decel_ratio_ = 0.0;    // 车速在窗口内掉了这个比例就不开火, 0 = 关
     double fire_decel_window_ = 0.1;   // s
     std::deque<std::pair<std::chrono::steady_clock::time_point, double>> fire_decel_hist_;
-    double fire_cmd_gimbal_tol_ = 0.0; // rad, 平移时按指令判窗口 + 云台离指令小于它才开火, 0 = 关
     double fire_trans_aim_tol_ = 0.0;  // rad, 平移时 |指令-板预测| 门限, 0 = 关(用原窗口)
     double fire_trans_hold_scale_ = 1.25;  // 开火中门限放宽倍数
     // ★2026-10-07 平移加速度补偿 (yaml trans_accel_gain, 0 = 关)

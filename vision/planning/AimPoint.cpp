@@ -99,7 +99,7 @@ namespace auto_aim
     auto bullet_traj = tools::Trajectory(bullet_speed, point.head<2>().norm(), point.z());
     if (bullet_traj.unsolvable) throw std::runtime_error("Unsolvable bullet trajectory!");
 
-    return {{tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_}, point, spin_armor_id};
+    return {{tools::limit_rad(azim + vehicle_.yaw_offset), bullet_traj.pitch + vehicle_.pitch_offset}, point, spin_armor_id};
   }
 
   // 前哨站还没稳定时，仍使用原来的备用瞄准点；禁发由 check_fire 处理。
@@ -128,6 +128,6 @@ namespace auto_aim
     const auto bullet_traj = tools::Trajectory(bullet_speed, nearest.head<2>().norm(), point.z());
     if (bullet_traj.unsolvable) throw std::runtime_error("Unsolvable bullet trajectory!");
 
-    return {{tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_}, point};
+    return {{tools::limit_rad(azim + vehicle_.yaw_offset), bullet_traj.pitch + vehicle_.pitch_offset}, point};
   }
 }

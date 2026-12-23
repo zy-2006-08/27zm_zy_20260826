@@ -31,7 +31,7 @@ namespace auto_aim
     return traj;
   }
 
-  Plan Planner::solve_mpc(const Trajectory & traj, double yaw0)
+  Planner::Motion Planner::solve_mpc(const Trajectory & traj, double yaw0)
   {
     auto solve_axis = [&](TinySolver * solver, int row) {
       tiny_set_x0(solver, traj.block<2, 1>(row, 0));
@@ -41,17 +41,10 @@ namespace auto_aim
     solve_axis(yaw_solver_, 0);
     solve_axis(pitch_solver_, 2);
 
-    Plan plan{};
-    plan.control = true;
-    plan.target_pitch = traj(2, HALF_HORIZON);
-
-    plan.yaw = tools::limit_rad(yaw_solver_->work->x(0, HALF_HORIZON) + yaw0);
-    plan.yaw_vel = yaw_solver_->work->x(1, HALF_HORIZON);
-    plan.yaw_acc = yaw_solver_->work->u(0, HALF_HORIZON);
-
-    plan.pitch = pitch_solver_->work->x(0, HALF_HORIZON);
-    plan.pitch_vel = pitch_solver_->work->x(1, HALF_HORIZON);
-    plan.pitch_acc = pitch_solver_->work->u(0, HALF_HORIZON);
-    return plan;
+    const auto & yaw = *yaw_solver_->work;
+    const auto & pitch = *pitch_solver_->work;
+    return {{float(tools::limit_rad(yaw.x(0, HALF_HORIZON) + yaw0)),
+             float(yaw.x(1, HALF_HORIZON)), float(yaw.u(0, HALF_HORIZON))},
+            {float(pitch.x(0, HALF_HORIZON)), float(pitch.x(1, HALF_HORIZON)), float(pitch.u(0, HALF_HORIZON))}};
   }
 }

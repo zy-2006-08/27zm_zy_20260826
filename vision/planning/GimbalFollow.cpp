@@ -4,14 +4,12 @@
 
 namespace auto_aim
 {
-  void Planner::follow_target(Plan & plan, const Target & target, const AimResult & aim)
+  Planner::Motion Planner::follow_target(Motion motion, const Target & target, const AimResult & aim)
   {
     // 高速时直接取本次瞄准角，避免 MPC 在高度跳变时产生前馈脉冲。
     if (is_high_spin(target))
     {
-      plan.yaw = aim.yaw_pitch(0);
-      plan.yaw_vel = 0;
-      plan.yaw_acc = 0;
+      motion = Motion::angles_only(aim);
       // ★2026-10-08 高速反陀螺 + 平移: yaw 速度前馈 = 车中心方位角速度(yaml high_spin_center_vel_ff, 缺省关)。
       //   【现象】实车 17-54-52 边转边平移, 往左平移开火 22~42%, 往右平移 1~8%, 两边转速估计一样(~2.9), 都在高速档。
       //   【原因】这里前馈固定 0, 电控只能靠位置误差追平移, 云台落后指令 ~80ms(车速 1.2+ 时 ~2 度);
@@ -28,24 +26,22 @@ namespace auto_aim
         if (r2h > 0.04 && std::hypot(xh(1), xh(3)) >= high_spin_center_ff_min_speed_)
         {
           double w = (xh(0) * xh(3) - xh(2) * xh(1)) / r2h;  // rad/s, 车中心方位角速度
-          if (low_speed_yaw_vel_limit_ > 0.0 && std::abs(w) > low_speed_yaw_vel_limit_)
-            w = std::copysign(low_speed_yaw_vel_limit_, w);
-          plan.yaw_vel = w;
+          if (vehicle_.yaw_vel_limit > 0.0 && std::abs(w) > vehicle_.yaw_vel_limit)
+            w = std::copysign(vehicle_.yaw_vel_limit, w);
+          motion.yaw.velocity = w;
         }
       }
-      plan.pitch = aim.yaw_pitch(1);
-      plan.pitch_vel = 0;
-      plan.pitch_acc = 0;
       yaw_command_initialized_ = false;
       yaw_switch_state_init_ = false;
     }
     else
     {
+      auto & yaw = motion.yaw;
       const auto now_t = now();
       // 超过 0.2s 没调用(丢目标/没控制)就重新初始化, 直接用当前指令, 不做限幅。
       if (!yaw_command_initialized_ || tools::delta_time(now_t, last_yaw_command_t_) > 0.2)
       {
-        last_yaw_command_ = plan.yaw;
+        last_yaw_command_ = yaw.angle;
         yaw_command_initialized_ = true;
         yaw_switch_state_init_ = false;
       }
@@ -54,12 +50,12 @@ namespace auto_aim
       //   云台来回抖, 慢速段开火 0%。A 版每周期限幅时顺带把前馈清零, 所以不抖。
       //   换板频率区分不了(平移时 EKF 也频繁换板, 31~58% 周期), 只能用转速, 平移时约 14% 周期被误判成在转,
       //   误判时退回 A 版(稍慢, 但不抖)。转速掉到阈值以下要持续 low_speed_yaw_spin_hold 秒才放开, 防止来回切。
-      bool spin_mode = !low_speed_yaw_limit_switch_only_;
-      if (low_speed_yaw_limit_switch_only_)
+      bool spin_mode = !legacy_.switch_only;
+      if (legacy_.switch_only)
       {
         const double vyaw_abs = std::abs(target.ekf_x()(7));
         if (vyaw_abs >= low_speed_yaw_spin_vyaw_) last_spin_seen_t_ = now_t;
-        spin_mode = tools::delta_time(now_t, last_spin_seen_t_) < low_speed_yaw_spin_hold_;
+        spin_mode = tools::delta_time(now_t, last_spin_seen_t_) < legacy_.spin_hold;
         if (spin_mode) yaw_switch_state_init_ = false;  // 下次放开时从当前指令开始慢慢追, 不跳
       }
       // ★2026-10-07 限幅加上"车中心方位角本周期的变化"(yaml low_speed_yaw_step_follow_center, 缺省关 = A 版)。
@@ -79,14 +75,14 @@ namespace auto_aim
       //   注: 这里故意不加 !spin_mode。center_step 只放宽位置限幅, 不发速度前馈, 不会引起抖;
       //   而平移时约 14% 的周期 EKF 转速被带偏到 0.6 以上误判成 spin_mode,
       //   加上之后回放 13-50-38 平移开火 70.4% -> 50.6%, 14-59-23 84.4% -> 72.8%。
-      if (low_speed_yaw_step_follow_center_ && c_r2 > 0.04 && c_speed >= low_speed_yaw_follow_min_speed_)
+      if (legacy_.step_follow_center && c_r2 > 0.04 && c_speed >= legacy_.follow_min_speed)
       {
         const double az_rate = (xc(0) * xc(3) - xc(2) * xc(1)) / c_r2;  // rad/s, 车中心方位角变化率
         const double dt_cyc = std::clamp(tools::delta_time(now_t, last_yaw_command_t_), 0.0, 0.02);
         // 只放宽"跟车中心同方向"的那一边: 反方向的抖动/换板回跳照样只走 step_limit。
         //   回放 14-37-44(边平移边慢转): 两边都放宽时指令来回锯齿, 前馈冲到 106 deg/s。
-        const double want = tools::limit_rad(plan.yaw - last_yaw_command_);
-        if (want * az_rate > 0.0) center_step = std::abs(az_rate) * dt_cyc * low_speed_yaw_follow_gain_;
+        const double want = tools::limit_rad(yaw.angle - last_yaw_command_);
+        if (want * az_rate > 0.0) center_step = std::abs(az_rate) * dt_cyc * legacy_.follow_gain;
       }
       // ★2026-10-08 限幅生效时, 前馈改成"指令自己的角速度"而不是 0(yaml low_speed_yaw_vel_follow_cmd, 缺省关)。
       //   【原因】电控 SMC 里 d_error = 实际角速度 - 目标角速度, 前馈给 0 等于告诉电控"目标是静止的",
@@ -100,29 +96,29 @@ namespace auto_aim
       //   实车 17-00-08 慢速段车速 >= 0.5 的周期占 59%, 这些周期 100% 发了前馈(平均 25 deg/s),
       //   改之前(16-19-05)只有 0.6; 云台逐周期动 0.34 -> 2.12 度, 顺向开火 0.4%。
       //   10-06 已验证: 慢速小陀螺收到速度前馈就来回抖, 所以 A 版限幅时要顺带清零。
-      const bool vel_ff_ok = low_speed_yaw_vel_follow_cmd_ && !spin_mode &&
-                             c_speed >= low_speed_yaw_follow_min_speed_;
+      const bool vel_ff_ok = legacy_.vel_follow_cmd && !spin_mode &&
+                             c_speed >= legacy_.follow_min_speed;
       const double vel_dt = std::clamp(tools::delta_time(now_t, last_yaw_command_t_), 0.003, 0.02);
       auto cmd_vel_ff = [&](double step_rad, double sign) {
         double w = step_rad / vel_dt;
-        if (low_speed_yaw_vel_limit_ > 0.0 && w > low_speed_yaw_vel_limit_) w = low_speed_yaw_vel_limit_;
+        if (vehicle_.yaw_vel_limit > 0.0 && w > vehicle_.yaw_vel_limit) w = vehicle_.yaw_vel_limit;
         return std::copysign(w, sign);
       };
       if (spin_mode)
       {
         // A 版原行为: 每周期都限幅
-        const double yaw_delta = tools::limit_rad(plan.yaw - last_yaw_command_);
-        if (std::abs(yaw_delta) > low_speed_yaw_step_limit_ + center_step)
+        const double yaw_delta = tools::limit_rad(yaw.angle - last_yaw_command_);
+        if (std::abs(yaw_delta) > vehicle_.yaw_step_limit + center_step)
         {
-          const double step = low_speed_yaw_step_limit_ + center_step;
-          plan.yaw = tools::limit_rad(last_yaw_command_ + std::copysign(step, yaw_delta));
-          plan.yaw_vel = vel_ff_ok ? cmd_vel_ff(step, yaw_delta) : 0.0;
-          plan.yaw_acc = 0.0;
+          const double step = vehicle_.yaw_step_limit + center_step;
+          yaw.angle = tools::limit_rad(last_yaw_command_ + std::copysign(step, yaw_delta));
+          yaw.velocity = vel_ff_ok ? cmd_vel_ff(step, yaw_delta) : 0.0;
+          yaw.acceleration = 0.0;
         }
         // 放宽生效的周期没被限住时, MPC 前馈会直接放出去; 和放开路径一样限到 low_speed_yaw_vel_limit。
         //   回放 14-37-44: 不限时慢速段前馈峰值 52 -> 91 deg/s。
-        if (center_step > 0.0 && low_speed_yaw_vel_limit_ > 0.0 && std::abs(plan.yaw_vel) > low_speed_yaw_vel_limit_)
-          plan.yaw_vel = std::copysign(low_speed_yaw_vel_limit_, plan.yaw_vel);
+        if (center_step > 0.0 && vehicle_.yaw_vel_limit > 0.0 && std::abs(yaw.velocity) > vehicle_.yaw_vel_limit)
+          yaw.velocity = std::copysign(vehicle_.yaw_vel_limit, yaw.velocity);
       }
       else
       {
@@ -137,7 +133,7 @@ namespace auto_aim
         //   换板且跳变 > low_speed_yaw_switch_jump_deg: 从旧指令开始按 low_speed_yaw_step_limit 追, 并清前馈。
         //   追赶期间每周期最多走"原始瞄准角本周期的变化 + step_limit", 既跟住平移又慢慢追平, 差值不累加。
         //   没换板: 指令 = 原始瞄准角, 不限幅, 前馈不动。
-        const double raw_yaw = plan.yaw;
+        const double raw_yaw = yaw.angle;
         const double aim_armor_yaw = aim.xyza(3);
         if (!yaw_switch_state_init_)
         {
@@ -147,7 +143,7 @@ namespace auto_aim
           last_update_count_ = target.update_count_;
           last_switch_signal_ = false;
           // 刚从 A 版(在转)切过来时, 指令可能还落后原始瞄准角, 从当前指令慢慢追, 不一步跳过去
-          yaw_catching_up_ = std::abs(tools::limit_rad(raw_yaw - last_yaw_command_)) > low_speed_yaw_step_limit_;
+          yaw_catching_up_ = std::abs(tools::limit_rad(raw_yaw - last_yaw_command_)) > vehicle_.yaw_step_limit;
           yaw_switch_state_init_ = true;
         }
         const bool sig_id = target.last_id != last_target_id_;
@@ -155,19 +151,19 @@ namespace auto_aim
         const bool sig_rebuild = target.update_count_ < last_update_count_;
         const bool sig_now = sig_id || sig_aim || sig_rebuild;
         const double raw_delta = tools::limit_rad(raw_yaw - last_raw_yaw_);
-        const bool switch_jump = (sig_now || last_switch_signal_) && std::abs(raw_delta) > low_speed_yaw_switch_jump_;
+        const bool switch_jump = (sig_now || last_switch_signal_) && std::abs(raw_delta) > legacy_.switch_jump;
         if (switch_jump) yaw_catching_up_ = true;
 
         if (yaw_catching_up_)
         {
           // 换板跳变那一周期只走 step_limit; 之后跟上原始瞄准角的变化再多追 step_limit
-          const double step = switch_jump ? low_speed_yaw_step_limit_ : std::abs(raw_delta) + low_speed_yaw_step_limit_;
+          const double step = switch_jump ? vehicle_.yaw_step_limit : std::abs(raw_delta) + vehicle_.yaw_step_limit;
           const double err = tools::limit_rad(raw_yaw - last_yaw_command_);
           if (std::abs(err) > step)
           {
-            plan.yaw = tools::limit_rad(last_yaw_command_ + std::copysign(step, err));
-            plan.yaw_vel = vel_ff_ok ? cmd_vel_ff(step, err) : 0.0;
-            plan.yaw_acc = 0.0;
+            yaw.angle = tools::limit_rad(last_yaw_command_ + std::copysign(step, err));
+            yaw.velocity = vel_ff_ok ? cmd_vel_ff(step, err) : 0.0;
+            yaw.acceleration = 0.0;
           }
           else
           {
@@ -176,8 +172,8 @@ namespace auto_aim
         }
         // 保险: yaw 速度前馈限幅。平移时实车前馈 25~55 deg/s, 换板尖峰 100~176 deg/s。
         //   万一转速判断漏掉, 也不会被一下猛推。只作用在放开的这条路径, A 版路径不变。
-        if (low_speed_yaw_vel_limit_ > 0.0 && std::abs(plan.yaw_vel) > low_speed_yaw_vel_limit_)
-          plan.yaw_vel = std::copysign(low_speed_yaw_vel_limit_, plan.yaw_vel);
+        if (vehicle_.yaw_vel_limit > 0.0 && std::abs(yaw.velocity) > vehicle_.yaw_vel_limit)
+          yaw.velocity = std::copysign(vehicle_.yaw_vel_limit, yaw.velocity);
 
         last_raw_yaw_ = raw_yaw;
         last_aim_armor_yaw_ = aim_armor_yaw;
@@ -185,23 +181,9 @@ namespace auto_aim
         last_update_count_ = target.update_count_;
         last_switch_signal_ = sig_now;
       }
-      last_yaw_command_ = plan.yaw;
+      last_yaw_command_ = yaw.angle;
       last_yaw_command_t_ = now_t;
     }
-  }
-
-  bool Planner::check_outpost(Plan & plan, const Target & target)
-  {
-    if (target.name != ArmorName::outpost) return true;
-    // 只看当前目标；原判据看垂直速度和更新次数，不是固定等待时间。
-    if (target.ekf_x()(5) <= 0.09 && target.update_count_ >= 500) return true;
-
-    const auto fallback = outpost_aim(target, 100000);
-    debug_xyza = fallback.xyza;
-    plan.yaw = fallback.yaw_pitch(0);
-    plan.yaw_vel = plan.yaw_acc = 0;
-    plan.pitch = fallback.yaw_pitch(1);
-    plan.pitch_vel = plan.pitch_acc = 0;
-    return false;
+    return motion;
   }
 }

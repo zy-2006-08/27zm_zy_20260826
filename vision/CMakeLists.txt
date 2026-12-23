@@ -28,10 +28,8 @@ add_library(auto_aim OBJECT
     tracking/ArmorTracker.cpp
     planning/AimPlanner.cpp
     planning/PlannerConfig.cpp
-    planning/TranslationPrediction.cpp
     planning/AimPoint.cpp
     planning/GimbalMpc.cpp
-    planning/GimbalFollow.cpp
     planning/FireDecision.cpp
 )
 

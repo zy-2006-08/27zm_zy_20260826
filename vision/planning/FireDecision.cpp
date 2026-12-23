@@ -4,30 +4,11 @@
 
 namespace auto_aim
 {
-  double Planner::LegacyCompensation::window_shift(const Eigen::VectorXd & x, double center_yaw,
-                                                   const Eigen::Vector4d & armor) const
+  Planner::FireDecision Planner::check_fire(const Target & target, const Eigen::Vector4d & target_armor_xyza,
+                                            double gimbal_yaw, double command_yaw, bool outpost_ready)
   {
-    // ★2026-10-08 高速小陀螺 + 靶车往左平移: 开火窗口整体往右挪(yaml high_spin_left_shift, 米, 0 = 关)。
-    //   实车: 这种工况弹丸落在板左侧 1~2cm, 部分打出板。窗口宽度不变, 只挪位置:
-    //   要等板再往左多转一点(板在云台左边)才开火, 落点相对板往右移。
-    //   只在 high_spin 且往左横向车速 >= high_spin_left_shift_min_speed 时生效;
-    //   原地小陀螺 / 往右平移 / 慢速 / 不转 完全不变。v_lat > 0 = 往左(yaw 增大 = 左)。
-    if (high_spin_left_shift == 0.0) return 0.0;
-    const double v_lat_s = -x[1] * std::sin(center_yaw) + x[3] * std::cos(center_yaw);
-    if (!(v_lat_s >= high_spin_left_shift_min_speed)) return 0.0;
-    const double dist_s = std::max(0.5, std::hypot(armor(0), armor(1)));
-    return high_spin_left_shift / dist_s;  // rad, 正 = 落点往右
-  }
-
-  Planner::FireDecision Planner::check_fire(const Target & target, double gimbal_yaw,
-                                            double command_yaw, bool outpost_ready,
-                                            const MotionState & state)
-  {
-    const auto armor_xyza = target.armor_xyza_list();
-    const auto ekf_x = target.ekf_x();
-    const bool high_spin = state.high_spin;
+    const auto & ekf_x = target.ekf_x();
     const double center_yaw = std::atan2(ekf_x[2], ekf_x[0]);
-    const auto & target_armor_xyza = nearest_armor(armor_xyza);
     const double target_yaw = target_armor_xyza(3);
     const double target_azimuth = atan2(target_armor_xyza(1), target_armor_xyza(0));
 
@@ -44,43 +25,13 @@ namespace auto_aim
       confirmation_ = Confirmation::idle;
       fire_spent_ = false;  // 换板/丢目标: 新的一块板重新允许开火
     }
-    const bool low_speed = !high_spin;
-    if (armor_switched && low_speed)
+    if (armor_switched)
       fire_block_until_t_ = fire_now_t + std::chrono::microseconds(static_cast<int64_t>(fire_switch_settle_time_ * 1e6));
     fire_last_call_t_ = fire_now_t;
     fire_last_armor_yaw_ = target_yaw;
 
-    double shoot_range = target.armor_type == ArmorType::big ? big_armor_tolerance : small_armor_tolerance;
-
-    // ★2026-10-04 高速反陀螺开火窗口单独放宽(yaml high_spin_armor_tolerance, 0 = 沿用原宽度)。
-    //   仍然是"装甲板面上左右多宽"换成角度判断, 不按时间。
-    //   原来 0.03m(±1.5cm): 8.5rad/s 时板扫过只有 ~11ms, 电控 25Hz(40ms 一发) 只够一发。
-    //   小板宽 135mm, 弹落点离板中心 ±(135/2 - 余量) 以内都算打中。窗口取 0.10m(±5cm):
-    //   两发首尾落点离中心最多 ±5cm, 留 1.75cm 给散布, 不出板;
-    //   8.5rad/s / r=0.29m 时窗口 ~40ms, 刚好两发; 转得更快只剩一发, 转得慢可能三发, 都不会打出板。
-    if (high_spin && high_spin_armor_tolerance_ > 0.0 && target.armor_type != ArmorType::big)
-    {
-      shoot_range = high_spin_armor_tolerance_;
-      // ★2026-10-05 高速分支窗口按转速插值(yaml high_spin_armor_tolerance_slow + high_spin_window_vyaw_slow/fast)。
-      //   原来高速分支(|vyaw|>=2)一律用 high_spin_armor_tolerance(调好的 0.025 是给 7rad/s+ 一块板一发用的)。
-      //   日志 14-23-33: 2.9rad/s 时 ±1.25cm 窗口板扫过只有 ~30ms, 电控 25Hz(40ms) 连发不起来, 0~1 发。
-      //   转速 <= vyaw_slow 用宽窗口(连发), >= vyaw_fast 用原窄窗口(一发), 中间线性过渡。
-      //   宽窗口上限仍受装甲板宽度约束(小板宽 135mm), 不会打出板。
-      if (high_spin_armor_tolerance_slow_ > 0.0 && high_spin_window_vyaw_fast_ > high_spin_window_vyaw_slow_)
-      {
-        const double v = std::abs(ekf_x[7]);
-        double k = (v - high_spin_window_vyaw_slow_) / (high_spin_window_vyaw_fast_ - high_spin_window_vyaw_slow_);
-        k = std::clamp(k, 0.0, 1.0);
-        shoot_range = high_spin_armor_tolerance_slow_ + k * (high_spin_armor_tolerance_ - high_spin_armor_tolerance_slow_);
-      }
-    }
-
-    //   【急刹】车速 50ms 内掉得比 fire_brake_decel(m/s^2) 快, 认为在急刹, fire_brake_hold 秒内不开火:
-    //   急刹时 EKF 的速度还没跟上, 预测点往前冲, 这时打出去的弹基本落在车前面。
-    //   回放统计: 减速 > 3m/s^2 在平移段占 2~11% 周期, 静止/慢速小陀螺 < 3%。
-    // 急刹/减速判断使用修正前 EKF 自己的车速
-    const double center_speed = state.center_speed;
-    const bool translating = state.translating;
+    const double center_speed = std::hypot(ekf_x[1], ekf_x[3]);
+    const bool translating = std::abs(ekf_x[7]) < translation_spin_limit_ && center_speed >= trans_fire_speed_;
 
     bool braking = false;
     if (fire_brake_decel_ > 0.0)
@@ -93,13 +44,13 @@ namespace auto_aim
       const double dt = tools::delta_time(fire_now_t, old.first);
       if (dt > 0.03 && old.second > 0.3 && (old.second - center_speed) / dt > fire_brake_decel_)
         fire_brake_until_t_ = fire_now_t + std::chrono::microseconds(static_cast<int64_t>(fire_brake_hold_ * 1e6));
-      braking = !high_spin && fire_now_t < fire_brake_until_t_;
+      braking = fire_now_t < fire_brake_until_t_;
     }
     // ★2026-10-07 减速不开火(yaml fire_decel_ratio, 0 = 关): 不只拦急刹, 车速 fire_decel_window 秒内
     //   掉了 fire_decel_ratio 以上(且原速 > trans_fire_speed)也不开火。
     //   实车 17-51-50: 开火大多在"刚减速快停下"那一下, EKF 速度还没跟上, 瞄准点仍往前推, 落点在车前面 1~2 度。
     //   慢慢减速(< 3m/s^2)时上面的急刹规则拦不住。
-    if (fire_decel_ratio_ > 0.0 && !high_spin)
+    if (fire_decel_ratio_ > 0.0)
     {
       if (target_lost) fire_decel_hist_.clear();
       fire_decel_hist_.push_back({fire_now_t, center_speed});
@@ -117,6 +68,7 @@ namespace auto_aim
     const bool check_gimbal = translating && vehicle_.cmd_gimbal_tol > 0.0;
     const double fire_gimbal_yaw = check_gimbal ? command_yaw : gimbal_yaw;
 
+    double shoot_range = target.armor_type == ArmorType::big ? big_armor_tolerance : small_armor_tolerance;
     if (target.name == ArmorName::base || target.name == ArmorName::outpost) shoot_range = tower_and_base_armor_tolerance_;
 
     // 已经在开火: 窗口放宽到 fire_exit_scale_ 倍才判"出窗"(施密特触发器)。
@@ -130,14 +82,8 @@ namespace auto_aim
     double by = target_armor_xyza(1) - 0.5f * shoot_range * cos(target_yaw);
     double angle_a = atan2(ay, ax);
     double angle_b = atan2(by, bx);
-    double allow_fire_ang_max = tools::limit_rad(std::max(angle_a, angle_b) - target_azimuth);
-    double allow_fire_ang_min = tools::limit_rad(std::min(angle_a, angle_b) - target_azimuth);
-    if (high_spin)
-    {
-      const double sh = legacy_.window_shift(ekf_x, center_yaw, target_armor_xyza);
-      allow_fire_ang_max += sh;
-      allow_fire_ang_min += sh;
-    }
+    const double allow_fire_ang_max = tools::limit_rad(std::max(angle_a, angle_b) - target_azimuth);
+    const double allow_fire_ang_min = tools::limit_rad(std::min(angle_a, angle_b) - target_azimuth);
 
     // 双角差窗口包含边界，几何窗口不包含；首次确认的中心限制仍按几何窗口算。
     const bool dual_angle = check_gimbal && fire_trans_aim_tol_ > 0.0;
@@ -150,12 +96,11 @@ namespace auto_aim
     const double d_gim = tools::limit_rad(command_yaw - gimbal_yaw);
     const bool cmd_gimbal_far = check_gimbal && std::abs(d_gim) > vehicle_.cmd_gimbal_tol * hold;
     const bool switching = fire_now_t < fire_block_until_t_;
-    const bool spent = low_speed && fire_spent_;
     unsigned int gate = in_window ? 0u : 1u;
     if (cmd_gimbal_far) gate |= 2u;
     if (switching) gate |= 4u;
     if (braking) gate |= 8u;
-    if (spent) gate |= 16u;
+    if (fire_spent_) gate |= 16u;
     debug_fire_gate_ = static_cast<int>(gate);
     bool suggest_fire = gate == 0u && outpost_ready;
     debug_fire_win_deg_ = half_window * 57.3;
@@ -164,7 +109,7 @@ namespace auto_aim
     debug_fire_trans_ = dual_angle;
     debug_fire_pface_deg_ = tools::limit_rad(target_yaw - center_yaw) * (ekf_x[7] >= 0 ? 1.0 : -1.0) * 57.2958;
 
-    if (low_speed && confirmation_ != Confirmation::confirmed && suggest_fire && fire_center_ratio_ < 1.0)
+    if (confirmation_ != Confirmation::confirmed && suggest_fire && fire_center_ratio_ < 1.0)
     {
       // 起火时只认更靠近中心的窄窗口, 避免"还没到中心就开火"。
       const double center = 0.5 * (allow_fire_ang_max + allow_fire_ang_min);
@@ -185,16 +130,15 @@ namespace auto_aim
         fire_cand_measurement_ = measured;
       }
       // 新观测和实际等待都得满足要求；单帧重读不能完成确认。
-      else if (!low_speed || (tools::delta_time(fire_now_t, fire_cand_start_t_) >= fire_confirm_time_ &&
-                              tools::delta_time(measured, fire_cand_measurement_) >= fire_confirm_time_))
+      else if (tools::delta_time(fire_now_t, fire_cand_start_t_) >= fire_confirm_time_ &&
+               tools::delta_time(measured, fire_cand_measurement_) >= fire_confirm_time_)
       {
         fire_started_t_ = fire_now_t;
         confirmation_ = Confirmation::confirmed;
       }
     }
 
-    // 低速开火到时: 结束本次开火并标记已用完。
-    if (confirmation_ == Confirmation::confirmed && low_speed && fire_max_duration_ > 0.0 &&
+    if (confirmation_ == Confirmation::confirmed && fire_max_duration_ > 0.0 &&
         tools::delta_time(fire_now_t, fire_started_t_) >= fire_max_duration_)
     {
       confirmation_ = Confirmation::idle;

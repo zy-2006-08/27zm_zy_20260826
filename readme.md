@@ -38,7 +38,7 @@ V2 在 CRC 前增加电控读取陀螺仪的时间 `pose_time_us`（32 位微秒
 
 主程序最多等姿态 10 ms，不外推、不跨超过 10 ms 的空档插值。对齐失败清空目标。最后一次实际观测或有效姿态达到 100 ms 时，视觉只请求 `mode=0`；单纯预测不刷新观测时间。100 ms 沿用跟踪断帧界限，不是实测安全阈值。`capture` 和 `calibrate_input` 仍用原始图像时间；共用的 `q()` 查不到对应姿态时会报错，不再无限等。
 
-**拔线不能靠视觉停控。** 配套 `twitch_gimbal` 的 `feat/gimbal-time-sync` 分支检查帧长和 CRC，连续 100 个 TIM7 周期没有有效控制指令就撤销自瞄和视觉拨盘目标。旧固件只有激光超时，先确认板上版本并断开发射机构再联调。新固件需静置校准完成才发姿态，仍不含采样时间戳。自动颜色依赖上游 CAN2 `0x558` 的 bit0，当前 `track()` 对 0 留红、1 留蓝，红蓝定义仍需发送端确认。电控写入的 24.4 是固定值，计数未接实际发弹反馈。
+**拔线不能靠视觉停控。** 配套 `twitch_gimbal` 的 `feat/gimbal-time-sync` 分支检查帧长和 CRC，连续 100 个 TIM7 周期没有有效控制指令就撤销自瞄和视觉拨盘目标。旧固件只有激光超时，先确认板上版本并断开发射机构再联调。新固件需静置校准完成才发姿态。V2 带的是电控读取陀螺仪的时间，不是传感器物理采样时间。自动颜色依赖上游 CAN2 `0x558` 的 bit0，当前 `track()` 对 0 留红、1 留蓝，红蓝定义仍需发送端确认。电控写入的 24.4 是固定值，计数未接实际发弹反馈。
 
 ### 怎么看电控时间和收包时间差多少？
 
@@ -47,7 +47,7 @@ V2 在 CRC 前增加电控读取陀螺仪的时间 `pose_time_us`（32 位微秒
 3. **收包时间减去换算后的读取时间**，是这帧从电控开始读陀螺仪到小电脑收完姿态的估算用时。往返时间扣除了电控等发送时隙的时间。走时偏差为正表示电控时钟较快，100 ppm 表示每秒约快 100 μs。这些都不是相机延迟，不要拿来直接替换 3 ms。
 4. 对时占用一个姿态发送时隙，序号可能跳一次；USB 转接仍可能造成粘包。若电控 `Zm_rx_bad_count` 明显增加，或固件不支持对时应答，停止测试并检查链路。需要完全关闭对时时，改成 `receipt` 和 `clock_sync_debug: false` 后重启。
 
-原理见 [ClockSync.hpp](hardware/gimbal/ClockSync.hpp)。小电脑记下发出请求和收到应答的时间 T1、T4，电控返回收到请求和准备应答的时间 T2、T3。用两边的时间中点配对，保留近 8 秒内最多 32 个低往返延迟样本，估计时钟偏移和走时速度。两个方向延迟不一样时，估计仍会偏约一半的差值。`mapped_pose_at` 只参与日志，`history_.push()`、跟踪、超时判断和标定都没切换到新时钟。
+原理见 [ClockSync.hpp](hardware/gimbal/ClockSync.hpp)。小电脑记下发出请求和收到应答的时间 T1、T4，电控返回收到请求和准备应答的时间 T2、T3。用两边的时间中点配对，保留近 8 秒内最多 32 个低往返延迟样本，估计时钟偏移和走时速度。两个方向延迟不一样时，估计仍会偏约一半的差值。`mapped` 模式用 `mapped_pose_at` 建立姿态历史并检查新鲜度；收包时间仍单独记录。往返时间不能代替指令下行或机构响应时间。
 
 ### 主程序文件对照
 
@@ -68,18 +68,19 @@ V2 在 CRC 前增加电控读取陀螺仪的时间 `pose_time_us`（32 位微秒
 
 `.hpp` 类似单片机项目里的 `.h`。`Planner` 的函数声明集中在 [AimPlanner.hpp](vision/planning/AimPlanner.hpp)，实现按工作分开，就像一个模块有多个 `.c` 文件。
 
-跟踪器已删除现用配置未启用的 6 个 `ekf_angle_r_*` 调试项和对应分支。配置检查和跟踪器启动都会拒绝带这些旧键的配置；复现旧实验请配套使用旧程序。
+板关联与 EKF 更新共用同一帧的观测噪声矩阵，不按转速分档。角度解算误差仍可传入 EKF，匀速旋转下估计可能比旧版更抖。换镜头保护、前哨站和基地的专用处理保留。
+
+旧的 6 个 `ekf_angle_r_*` 调试项和丢帧后的转速限幅（`ekf_gap_vyaw_limit`、`ekf_gap_s`、`ekf_gap_max_dvyaw`）已退役。配置检查和跟踪器启动都会拒绝这些键；复现旧实验请配套使用旧程序。`ekf_trans_q` 和 `ekf_vyaw_q` 仍可覆盖普通分支的过程噪声，零值沿用默认值。
 
 **看规划器先读 [AimPlanner.cpp](vision/planning/AimPlanner.cpp) 的 `plan()`**。主程序和仿真都只调用它。要查细节，再按问题打开对应文件：
 
 | 想弄明白什么 | 打开 `vision/planning/` 下的文件 |
 | --- | --- |
 | 启动时读了哪些参数 | [PlannerConfig.cpp](vision/planning/PlannerConfig.cpp) |
-| 怎样利用最近的观测修正平移预测 | [TranslationPrediction.cpp](vision/planning/TranslationPrediction.cpp) |
-| 选哪块板 | [AimPoint.cpp](vision/planning/AimPoint.cpp)，在各自预测时刻选水平距离最近的板 |
-| 怎样算两轴指令 | [GimbalMpc.cpp](vision/planning/GimbalMpc.cpp)，转得快慢都走同一套 MPC |
-| 哪里限制水平变化率和前馈 | [GimbalFollow.cpp](vision/planning/GimbalFollow.cpp)，按实际间隔限幅，前哨站未就绪的备用角度由 `plan()` 单独选择 |
-| 哪些条件允许或阻止开火请求 | [FireDecision.cpp](vision/planning/FireDecision.cpp)，转速状态和稳定等待由 `update_motion()` 统一计算，`plan()` 做最后保护 |
+| 平移速度从哪来 | [TargetMotion.cpp](vision/tracking/TargetMotion.cpp) 的 EKF；规划器不再单独拟合历史观测 |
+| 选哪块板 | [AimPoint.cpp](vision/planning/AimPoint.cpp)，各采样时刻取水平距离最近的板；判定复用主参考点，不再按旧车距离表额外外推 |
+| 怎样算两轴指令 | [GimbalMpc.cpp](vision/planning/GimbalMpc.cpp)，两轴分别求解，水平速度前馈单独限幅，位置不再叠加斜坡。前哨站未就绪时由 `plan()` 选择备用角度 |
+| 哪些条件允许或阻止开火请求 | [FireDecision.cpp](vision/planning/FireDecision.cpp)，各转速共用确认流程，`plan()` 另做换轨保护 |
 
 模型实现都在 [vision/detection/models/](vision/detection/models/)。`AutoAim.yaml` 当前选择 `yolov8`，看 `YoloV8.cpp`；配置名 `yolo7` 对应 `YoloV8Variant.cpp`，它是调整角点排序的 v8 变体，不是 YOLOv7。
 

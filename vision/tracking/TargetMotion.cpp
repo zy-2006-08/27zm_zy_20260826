@@ -67,93 +67,28 @@ namespace auto_aim
 
   void Target::predict(double dt)
   {
-    double vyaw = std::abs(ekf_.x[7]);
-    double v_linear = std::hypot(ekf_.x[1], ekf_.x[3]);  // 计算XY方向合成线速度
-
-    // 状态机滞回阈值配置
-    const double OMEGA_HIGH = 3;   // 进入旋转的角速度阈值 (rad/s)
-    const double OMEGA_LOW = 1.5;  // 退出旋转的角速度阈值 (rad/s)
-    const double V_HIGH = 0.6;     // 进入平移旋转的线速度阈值 (m/s)
-    const double V_LOW = 0.3;      // 退出平移旋转的线速度阈值 (m/s)
-
-    // ================= 运动状态转移逻辑 =================
-    // 旋转状态影响更新时的观测噪声 R，不改变普通目标的过程噪声 Q。
-    switch (motion_state_)
-    {
-      case MotionState::TRANSLATION:
-        if (vyaw > OMEGA_HIGH)
-        {
-          if (v_linear > V_HIGH)
-            motion_state_ = MotionState::TRANSLATION_ROTATION;
-          else
-            motion_state_ = MotionState::IN_PLACE_ROTATION;
-        }
-        break;
-
-      case MotionState::IN_PLACE_ROTATION:
-        if (vyaw < OMEGA_LOW)
-        {
-          motion_state_ = MotionState::TRANSLATION;
-        }
-        else if (v_linear > V_HIGH)
-        {
-          motion_state_ = MotionState::TRANSLATION_ROTATION;
-        }
-        break;
-
-      case MotionState::TRANSLATION_ROTATION:
-        if (vyaw < OMEGA_LOW)
-        {
-          motion_state_ = MotionState::TRANSLATION;
-        }
-        else if (v_linear < V_LOW)
-        {
-          motion_state_ = MotionState::IN_PLACE_ROTATION;
-        }
-        break;
-    }
-
-    // 11维基础转移矩阵 F (x = F*x)
-    Eigen::MatrixXd F = Eigen::MatrixXd::Identity(11, 11);
-    F(0, 1) = dt;
-    F(2, 3) = dt;
-    F(4, 5) = dt;
-    F(6, 7) = dt;
-
-    double v1, v2;
+    auto q = noise;
     if (name == ArmorName::outpost)
     {
-      v1 = converged() ? 0.1 : 20.;
-      v2 = 0.1;
-    }
-    else
-    {
-      v1 = gap_vyaw_cfg.trans_q > 0 ? gap_vyaw_cfg.trans_q : 100.;
-      v2 = gap_vyaw_cfg.vyaw_q > 0 ? gap_vyaw_cfg.vyaw_q : 400.;
+      if (!is_converged_ && update_count_ > 10 && !diverged()) is_converged_ = true;
+      q.trans_q = is_converged_ ? 0.1 : 20.;
+      q.vyaw_q = 0.1;
+      if (is_converged_ && std::abs(ekf_.x[7]) > 2) ekf_.x[7] = ekf_.x[7] > 0 ? 2.51 : -2.51;
     }
 
-    // 构造过程噪声矩阵 Q
-    auto a_ = dt * dt * dt * dt / 4;
-    auto b_ = dt * dt * dt / 2;
-    auto c_ = dt * dt;
-
+    // x、y、z、yaw 各自与速度组成一个匀速预测块。
+    const double dt2 = dt * dt;
+    const double dt3 = dt2 * dt;
+    Eigen::MatrixXd F = Eigen::MatrixXd::Identity(11, 11);
     Eigen::MatrixXd Q = Eigen::MatrixXd::Zero(11, 11);
-    Q(0, 0) = a_ * v1;
-    Q(0, 1) = b_ * v1;
-    Q(1, 0) = b_ * v1;
-    Q(1, 1) = c_ * v1;  // X
-    Q(2, 2) = a_ * v1;
-    Q(2, 3) = b_ * v1;
-    Q(3, 2) = b_ * v1;
-    Q(3, 3) = c_ * v1;  // Y
-    Q(4, 4) = a_ * v1;
-    Q(4, 5) = b_ * v1;
-    Q(5, 4) = b_ * v1;
-    Q(5, 5) = c_ * v1;  // Z
-    Q(6, 6) = a_ * v2;
-    Q(6, 7) = b_ * v2;
-    Q(7, 6) = b_ * v2;
-    Q(7, 7) = c_ * v2;  // Yaw
+    for (int i : {0, 2, 4, 6})
+    {
+      const double variance = i == 6 ? q.vyaw_q : q.trans_q;
+      F(i, i + 1) = dt;
+      Q(i, i) = dt3 * dt / 4 * variance;
+      Q(i, i + 1) = Q(i + 1, i) = dt3 / 2 * variance;
+      Q(i + 1, i + 1) = dt2 * variance;
+    }
 
     auto f = [&](const Eigen::VectorXd & x) -> Eigen::VectorXd {
       Eigen::VectorXd x_prior = F * x;
@@ -161,18 +96,30 @@ namespace auto_aim
       return x_prior;
     };
 
-    // 前哨站收敛后限制最大转速防飞
-    if (converged() && name == ArmorName::outpost)
-    {
-      if (std::abs(this->ekf_.x[7]) > 2) this->ekf_.x[7] = this->ekf_.x[7] > 0 ? 2.51 : -2.51;
-    }
-
     ekf_.predict(F, Q, f);
   }
 
-  // 观测更新：先匹配装甲板，再用 update_ypda 修正预测值。
+  Eigen::Vector4d Target::predicted_observation(const Eigen::VectorXd & x, int id) const
+  {
+    const auto ypd = tools::xyz2ypd(h_armor_xyz(x, id));
+    return {ypd[0], ypd[1], ypd[2], tools::limit_rad(x[6] + id * 2 * CV_PI / armor_num_)};
+  }
+
+  // 关联和 EKF 更新共用同一观测模型，距离以外的三项都是角度。
+  static Eigen::VectorXd residual(const Eigen::VectorXd & z, const Eigen::VectorXd & predicted)
+  {
+    Eigen::VectorXd y = z - predicted;
+    for (int i : {0, 1, 3}) y[i] = tools::limit_rad(y[i]);
+    return y;
+  }
+
   void Target::update(const Armor & armor)
   {
+    const auto & ypd = armor.ypd_in_world;
+    const Eigen::VectorXd z{{ypd[0], ypd[1], ypd[2], armor.ypr_in_world[0]}};
+    // 同一帧的关联与更新使用同一份观测噪声，包括换镜头保护。
+    ++update_count_;
+    const auto R = measurement_noise(armor);
     int id = 0;
 
     if (this->name == ArmorName::outpost)
@@ -180,32 +127,25 @@ namespace auto_aim
       // 【策略 A：前哨站专用】
       // 纯几何匹配(距离+复合角度)，绕开因高度阶梯跳变导致 EKF 协方差波动的干扰
       auto min_angle_error = 1e10;
-      const std::vector<Eigen::Vector4d> & xyza_list = armor_xyza_list();
-
-      std::vector<std::pair<Eigen::Vector4d, int>> xyza_i_list;
+      std::vector<std::pair<Eigen::Vector4d, int>> candidates;
       for (int i = 0; i < armor_num_; i++)
-      {
-        xyza_i_list.push_back({xyza_list[i], i});
-      }
+        candidates.emplace_back(predicted_observation(ekf_.x, i), i);
 
-      // 按距离(ypd[2])由近及远排序
-      std::sort(xyza_i_list.begin(), xyza_i_list.end(), [](const std::pair<Eigen::Vector4d, int> & a, const std::pair<Eigen::Vector4d, int> & b) {
-        Eigen::Vector3d ypd1 = tools::xyz2ypd(a.first.head(3));
-        Eigen::Vector3d ypd2 = tools::xyz2ypd(b.first.head(3));
-        return ypd1[2] < ypd2[2];
+      // 角度误差相同时仍优先近板。
+      std::sort(candidates.begin(), candidates.end(), [](const auto & a, const auto & b) {
+        return a.first[2] < b.first[2];
       });
 
       // 只取最近的3个装甲板验证角度匹配度
       for (int i = 0; i < 3; i++)
       {
-        const auto & xyza = xyza_i_list[i].first;
-        Eigen::Vector3d ypd = tools::xyz2ypd(xyza.head(3));
+        const auto & [predicted, index] = candidates[i];
+        const double angle_error = std::abs(tools::limit_rad(z[3] - predicted[3])) +
+                                   std::abs(tools::limit_rad(z[0] - predicted[0]));
 
-        auto angle_error = std::abs(tools::limit_rad(armor.ypr_in_world[0] - xyza[3])) + std::abs(tools::limit_rad(armor.ypd_in_world[0] - ypd[0]));
-
-        if (std::abs(angle_error) < std::abs(min_angle_error))
+        if (angle_error < min_angle_error)
         {
-          id = xyza_i_list[i].second;
+          id = index;
           min_angle_error = angle_error;
         }
       }
@@ -214,27 +154,11 @@ namespace auto_aim
     {
       // 【策略 B：其他兵种通用】
       // 马氏距离匹配 + 迟滞防抖，有效应对平移带来的透视形变
-      const auto R = measurement_noise(armor, false);
-
-      const Eigen::VectorXd & ypd = armor.ypd_in_world;
-      const Eigen::VectorXd & ypr = armor.ypr_in_world;
-      Eigen::VectorXd z{{ypd[0], ypd[1], ypd[2], ypr[0]}};
-
-      int best_id = 0;
-      double min_mahalanobis_dist = 1e10;
-      std::vector<double> md_list(armor_num_, 1e10);
+      double best = 1e10, previous = 1e10;
 
       for (int i = 0; i < armor_num_; i++)
       {
-        Eigen::VectorXd xyz_pred = h_armor_xyz(ekf_.x, i);
-        Eigen::VectorXd ypd_pred = tools::xyz2ypd(xyz_pred);
-        auto angle_pred = tools::limit_rad(ekf_.x[6] + i * 2 * CV_PI / armor_num_);
-        Eigen::VectorXd z_pred{{ypd_pred[0], ypd_pred[1], ypd_pred[2], angle_pred}};
-
-        Eigen::VectorXd y = z - z_pred;
-        y[0] = tools::limit_rad(y[0]);
-        y[1] = tools::limit_rad(y[1]);
-        y[3] = tools::limit_rad(y[3]);
+        const auto y = residual(z, predicted_observation(ekf_.x, i));
 
         // 【马氏距离是什么】"考虑了不确定性的距离"。
         // 普通欧氏距离把每个方向一视同仁；马氏距离先用协方差 S 做归一化，
@@ -244,67 +168,21 @@ namespace auto_aim
         Eigen::MatrixXd H = h_jacobian(ekf_.x, i);
         Eigen::MatrixXd S = H * ekf_.P * H.transpose() + R;
 
-        double mahalanobis_dist = y.transpose() * S.inverse() * y;
-        md_list[i] = mahalanobis_dist;
-
-        if (mahalanobis_dist < min_mahalanobis_dist)
+        const double distance = y.transpose() * S.inverse() * y;
+        if (i == last_id) previous = distance;
+        if (distance < best)
         {
-          min_mahalanobis_dist = mahalanobis_dist;
-          best_id = i;
+          best = distance;
+          id = i;
         }
       }
 
-      // 迟滞防抖动（Hysteresis）机制：倾向于保持上一次匹配的ID
-      //
-      // 【为什么需要迟滞】小陀螺时两块板的马氏距离可能非常接近，如果每帧都取最小值，
-      // 匹配 ID 会在两块板之间来回跳（0->1->0->1），每次跳都被当成"换板"事件，
-      // EKF 的 yaw 也跟着来回拽，跟踪就废了。
-      // 做法：只要上一次那块板"还算合理"（马氏距离 < 卡方门限），就要求新候选必须
-      // 明显更好（好过它至少 HYSTERESIS_MARGIN=5.0）才允许换，否则维持原判。
-      // 这和电控里给按键/阈值加迟滞回环是同一个套路。
-      //
-      // CHI_SQ_THRESHOLD = 9.488 是自由度 4、置信度 95% 的卡方分位点
-      //（观测是 4 维，所以自由度取 4）。含义：如果观测真的属于这块板，
-      // 那么马氏距离超过 9.488 的概率只有 5%，超了就认为"这不是同一块板"。
-      // ★这个值写死在代码里，不在 yaml。
-      // 顺带一提：tools/extended_kalman_filter.cpp 里做 NIS 检验时本该用同一个 9.488，
-      // 但原先写的是 0.711（自由度 4 的 5% 分位，方向刚好相反），已改回 9.488——见那里的注释。
-      id = best_id;
-      double CHI_SQ_THRESHOLD = 9.488;
-      // ★2026-09-27 修正: 5.0 -> 1.0。原值导致 last_id 永久锁死在 0, 从不换板。
-      //
-      // 【为什么 5.0 等于禁用换板】
-      // min_mahalanobis_dist 是所有候选里的最小值, 所以天然有
-      //     min_mahalanobis_dist <= md_list[last_id]
-      // 于是换板条件 (id = best_id 生效) 实际要求:
-      //     md_list[last_id] - min_mahalanobis_dist >= HYSTERESIS_MARGIN
-      // 而外层还要求 md_list[last_id] < CHI_SQ_THRESHOLD = 9.488。
-      // 两者一联立, margin=5.0 时只有当 md_list[last_id] 落在 [5.0, 9.488) 这个
-      // 窄窗口里才可能换板 —— margin 占掉了阈值的 53%。
-      // 但 EKF 稳定跟踪时 md_list[last_id] 通常只有 0~2, 永远进不了那个窗口。
-      //
-      // 【实测证据】瞄旋转的四块装甲板, 1820 帧里 last_id 切换 0 次, 恒为 0。
-      // 后果是 planning/AimPoint.cpp 的 aim_point() 永远瞄 armor_xyza_list[0],
-      // 那块板转到车背面时红框就飞出去 —— 即"reprojection 很不正常"。
-      // 同时 EKF 被迫用 yaw 状态去拟合一块实际在移动的板, vyaw 被拽得乱跳
-      // (实测 min=-3.26 max=+6.81, 匀速陀螺不该跨零点)。
-      //
-      // 1.0 量级留有防抖能力(仍能压住两块板马氏距离接近时的逐帧跳变),
-      // 又不会把可切换区间压没。若改后出现每帧乱跳, 调到 2.0。
-      double HYSTERESIS_MARGIN = 1.0;
-
-      if (md_list[last_id] < CHI_SQ_THRESHOLD)
-      {
-        if (min_mahalanobis_dist > md_list[last_id] - HYSTERESIS_MARGIN)
-        {
-          id = last_id;
-        }
-      }
+      // 4 自由度卡方 95% 门槛只决定是否偏向上一块板，不是观测剔除线。
+      if (previous < 9.488 && best > previous - 1.0) id = last_id;
     }
 
     if (id != last_id)
     {
-      obs_hist.clear();
       if (name == ArmorName::outpost && tower_armor_hs_datas_ptr[last_id] > 0)
         tower_armor_hs[last_id] = {true, tower_armor_hs_datas[last_id] / tower_armor_hs_datas_ptr[last_id]};
     }
@@ -327,15 +205,11 @@ namespace auto_aim
       }
     }
 
-    // 观测历史(给 planner 平移拟合用): 换板就清空, 只留同一块板最近 0.5s
-    obs_hist.push_back({t_, armor.xyz_in_world[0], armor.xyz_in_world[1]});
-    while (!obs_hist.empty() && tools::delta_time(t_, obs_hist.front().t) > 0.5) obs_hist.erase(obs_hist.begin());
-
     last_id = id;
-    update_count_++;
 
-    // 调用 EKF 更新观测值
-    update_ypda(armor, id);
+    auto h = [&](const Eigen::VectorXd & x) { return predicted_observation(x, id); };
+    ekf_.update(z, h_jacobian(ekf_.x, id), R, h, residual);
+    last_update_t_ = t_;
   }
 
   // 真正把观测喂进 EKF 的地方。观测量 z 是 4 维：(yaw方位角, pitch俯仰角, distance距离, 板朝向角)。
@@ -352,8 +226,7 @@ namespace auto_aim
   //   r2_angle               板朝向角的噪声，随距离增大而增大（越远，yaw 越不可信）
   //   r2_d                   距离噪声，随"板正面偏离视线的角度"增大而增大
   //                          —— 因为板越侧，PnP 解出的距离越不准，这符合物理直觉
-  //   旋转态额外把 r2_angle 放大 3 倍：小陀螺时板朝向变化最快，最不该被信任
-  Eigen::MatrixXd Target::measurement_noise(const Armor & armor, bool updating)
+  Eigen::MatrixXd Target::measurement_noise(const Armor & armor)
   {
     auto center_yaw = std::atan2(armor.xyz_in_world[1], armor.xyz_in_world[0]);
     auto delta_angle = tools::limit_rad(armor.ypr_in_world[0] - center_yaw);
@@ -363,24 +236,18 @@ namespace auto_aim
     auto r2_angle = log(std::abs(armor.ypd_in_world[2]) + 1) / 200 + 9e-2;
     auto r2_d = log(std::abs(delta_angle) + 1) + 1;
 
-    if (updating && motion_state_ == MotionState::IN_PLACE_ROTATION)
-    {
-      r2_angle *= 3.0;  // 旋转时进一步增加对角度的不信任
-    }
-
+    const auto now = std::chrono::steady_clock::now();
     if (last_cam_is_short != cam_is_short)
     {
-      cam_is_switch_time_point = std::chrono::steady_clock::now();
+      cam_is_switch_time_point = now;
       last_cam_is_short = cam_is_short;
     }
-    auto now = std::chrono::steady_clock::now();
     // 换镜头（长焦/短焦切换）后的 0.7 秒内，把噪声抬到极大（4e+4 相当于"这段观测基本别信"）。
     // 原因：切焦距瞬间视野和成像比例突变，那几帧的解算结果不可靠，若照常喂进 EKF 会把
     // 已经收敛的状态一把带飞。抬高 R 让滤波器这段时间主要靠预测撑过去。
     // update_count_ > 50 这个条件是说：只有已经跟了一阵子（状态可信）才需要这样保护，
     // 刚起手时本来就没什么可保的。
-    double cam_is_switch_lter_dt = tools::delta_time(now, cam_is_switch_time_point);
-    if (cam_is_switch_lter_dt < 0.7 && update_count_ > 50)
+    if (update_count_ > 50 && tools::delta_time(now, cam_is_switch_time_point) < 0.7)
     {
       r2_azimuth = 4e+4;
       r2_angle *= 300;
@@ -390,70 +257,6 @@ namespace auto_aim
     // R 是对角矩阵：认为四个观测量的误差互不相关（工程上的常见简化）
     Eigen::VectorXd R_dig{{r2_azimuth, r2_pitch, r2_d, r2_angle}};
     return R_dig.asDiagonal();
-  }
-
-  void Target::update_ypda(const Armor & armor, int id)
-  {
-    const auto R = measurement_noise(armor, true);
-
-    // 观测函数 h(x)：给定状态，预测"相机应该看到什么"。
-    // 即：车心状态 --h_armor_xyz--> 第 id 块板的 xyz --xyz2ypd--> (yaw,pitch,distance)，
-    // 再补上第四维板朝向角。EKF 拿它和实际观测 z 相减得到残差，据此修正状态。
-    // 这是 EKF 里的 "E"（Extended）之所在：h 是非线性的，所以还需要下面的雅可比 H 做线性化。
-    // 预测观测函数 h(x)
-    auto h = [&](const Eigen::VectorXd & x) -> Eigen::Vector4d {
-      Eigen::VectorXd xyz = h_armor_xyz(x, id);
-      Eigen::VectorXd ypd = tools::xyz2ypd(xyz);
-      auto angle = tools::limit_rad(x[6] + id * 2 * CV_PI / armor_num_);
-      return {ypd[0], ypd[1], ypd[2], angle};
-    };
-
-    // 角度相减必须绕回 [-π, π]：179° 和 -179° 实际只差 2°，直接相减会得到 358°，
-    // 滤波器会以为目标瞬间转了大半圈而炸掉。第 0/1/3 维是角度，第 2 维是距离所以不处理。
-    // 自定义减法（处理角度越界）
-    auto z_subtract = [](const Eigen::VectorXd & a, const Eigen::VectorXd & b) -> Eigen::VectorXd {
-      Eigen::VectorXd c = a - b;
-      c[0] = tools::limit_rad(c[0]);
-      c[1] = tools::limit_rad(c[1]);
-      c[3] = tools::limit_rad(c[3]);
-      return c;
-    };
-
-    const Eigen::VectorXd & ypd = armor.ypd_in_world;
-    const Eigen::VectorXd & ypr = armor.ypr_in_world;
-    Eigen::VectorXd z{{ypd[0], ypd[1], ypd[2], ypr[0]}};
-
-    Eigen::MatrixXd H = h_jacobian(ekf_.x, id);
-
-    // ★2026-10-03 空窗后转速修正限幅 (分支 fix/ekf-switch-vyaw, yaml ekf_gap_vyaw_limit, 缺省关)
-    //
-    // 【实测问题】日志 2026-10-03_08-58-31, 靶车真实转速 1.2~1.4 rad/s。
-    //   慢速时旧板转走到新板出现之间有 100~320ms 看不到任何板, 这段时间只预测不更新,
-    //   vyaw 的不确定度 sd 从 ~1.5 涨到 ~2.3。新板第一帧一进来, 卡尔曼增益很大,
-    //   vyaw 被一次改掉 +0.8~+2.4, 冲到 2.5~3.0, 再用约 300ms 回落。
-    //   用真实 Target 回放: 43 次换板里 40 次 vyaw 冲过 1.57, planner 因此切到高速分支提前开火。
-    //   (放大观测噪声 R 的四种做法回放都无效: 冲高来自 P 太大, 不是某一维观测太偏。)
-    //
-    // 【做法】距上次观测超过 gap_s 时, 这一帧对 vyaw 的修正量限制在 ±max_dvyaw 以内,
-    //   其余状态照常更新; 之后几帧正常收敛。只改空窗后那一帧, 连续跟踪的帧不受影响。
-    const double gap = tools::delta_time(t_, last_update_t_);
-    const double vyaw_prior = ekf_.x[7];
-    ekf_.update(z, H, R, h, z_subtract);
-    if (gap_vyaw_cfg.enable && name != ArmorName::outpost && update_count_ > 1 && gap > gap_vyaw_cfg.gap_s)
-    {
-      const double dv = ekf_.x[7] - vyaw_prior;
-      if (std::abs(dv) > gap_vyaw_cfg.max_dvyaw) ekf_.x[7] = vyaw_prior + std::copysign(gap_vyaw_cfg.max_dvyaw, dv);
-    }
-    last_update_t_ = t_;
-  }
-
-  // 规划器在目标副本上做平移补偿，不改变跟踪器保存的状态。
-  void Target::shift_center(double dx, double dy, double dvx, double dvy)
-  {
-    ekf_.x[0] += dx;
-    ekf_.x[2] += dy;
-    ekf_.x[1] += dvx;
-    ekf_.x[3] += dvy;
   }
 
   // 获取滤波器常引用
@@ -485,16 +288,7 @@ namespace auto_aim
     //   原来只检查半径 r / l, 这种发散判不出来, tracker 永远不重建。
     //   阈值 0.3m: 正常平衡步兵/本靶标约 0.1~0.15, 前哨站 x[10]=0.10。
     auto dz_ok = std::abs(ekf_.x[10]) < 0.3;
-    if (r_ok && l_ok && dz_ok) return false;
-    return true;
-  }
-
-  // 判断当前目标是否收敛
-  bool Target::converged()
-  {
-    const int warmup = name == ArmorName::outpost ? 10 : 3;
-    if (!is_converged_ && update_count_ > warmup && !diverged()) is_converged_ = true;
-    return is_converged_;
+    return !(r_ok && l_ok && dz_ok);
   }
 
   int Target::outpost_height_step(int id) const

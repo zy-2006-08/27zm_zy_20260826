@@ -6,7 +6,6 @@
 #include <stdexcept>
 #include <vector>
 
-#include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
 
 namespace auto_aim
@@ -85,8 +84,6 @@ namespace auto_aim
     cv::eigen2cv(distort_coeffs, distort_coeffs_);
   }
 
-  Eigen::Matrix3d Solver::R_gimbal2world() const { return R_gimbal2world_; }
-
   // 喂入云台当前姿态，建立 gimbal -> world 的旋转。每帧调一次，且必须在 solve() 之前。
   //
   // 【四元数是什么】陀螺仪告诉你"现在朝哪、歪多少"。这件事可以用欧拉角(yaw/pitch/roll)表示，
@@ -161,131 +158,38 @@ namespace auto_aim
     armor.pose_valid = std::isfinite(armor.ypr_in_world[0]);
   }
 
-  void Solver::omn_dig_yaw_solve(Armor & armor, Eigen::Vector3d R_camera2biggimbal_ypr, Eigen::Vector3d t_camera2biggimbal) const
+  // 同一块板搜索 140 次时只变 yaw，按原运算顺序算一次相机变换和固定倾角。
+  auto Solver::make_projector(const Eigen::Vector3d & xyz_in_world, ArmorType type, ArmorName name) const
   {
-    cv::Vec3d rvec, tvec;
-
-    const auto & object_points = (armor.type == auto_aim::ArmorType::big) ? auto_aim::BIG_ARMOR_POINTS : SMALL_ARMOR_POINTS;
-
-    cv::solvePnP(object_points, armor.points, camera_matrix_, distort_coeffs_, rvec, tvec, false, cv::SOLVEPNP_IPPE);
-
-    Eigen::Vector3d xyz_in_camera;
-    cv::cv2eigen(tvec, xyz_in_camera);
-
-    // R_camera2biggimbal_ypr = Eigen::Vector3d(0,0, 105.0);
-    Eigen::Matrix3d R_camera2biggimbal = tools::rotation_matrix(R_camera2biggimbal_ypr);
-    // Eigen::Vector3d t_camera2biggimbal = Eigen::Vector3d(0.0, 0.0, 0.0);
-    armor.xyz_in_gimbal = R_camera2biggimbal * xyz_in_camera + t_camera2biggimbal;
-    // armor.xyz_in_world = R_gimbal2world_ * armor.xyz_in_gimbal;
-
-    // cv::Mat rmat;
-    // cv::Rodrigues(rvec, rmat);
-    // Eigen::Matrix3d R_armor2camera;
-    // cv::cv2eigen(rmat, R_armor2camera);
-    // Eigen::Matrix3d R_armor2gimbal = R_camera2gimbal_ * R_armor2camera;
-    // // Eigen::Matrix3d R_armor2world = R_gimbal2world_ * R_armor2gimbal;
-    // armor.ypr_in_gimbal = tools::eulers(R_armor2gimbal, 2, 1, 0);
-    // armor.ypr_in_world = tools::eulers(R_armor2world, 2, 1, 0);
-
-    // armor.ypd_in_world = tools::xyz2ypd(armor.xyz_in_world);
-  }
-
-  std::vector<cv::Point2f> Solver::reproject_armor(const Eigen::Vector3d & xyz_in_world, double yaw, ArmorType type, ArmorName name) const
-  {
-    auto sin_yaw = std::sin(yaw);
-    auto cos_yaw = std::cos(yaw);
-
+    const auto & object_points = (type == ArmorType::big) ? BIG_ARMOR_POINTS : SMALL_ARMOR_POINTS;
+    const Eigen::Matrix3d R_world2camera = R_camera2gimbal_.transpose() * R_gimbal2world_.transpose();
+    const Eigen::Vector3d t = R_camera2gimbal_.transpose() * (R_gimbal2world_.transpose() * xyz_in_world - t_camera2gimbal_);
+    const cv::Vec3d tvec(t[0], t[1], t[2]);
     auto pitch = (name == ArmorName::outpost) ? -15.0 * CV_PI / 180.0 : 15.0 * CV_PI / 180.0;
     auto sin_pitch = std::sin(pitch);
     auto cos_pitch = std::cos(pitch);
 
-    // clang-format off
-  const Eigen::Matrix3d R_armor2world {
-    {cos_yaw * cos_pitch, -sin_yaw, cos_yaw * sin_pitch},
-    {sin_yaw * cos_pitch,  cos_yaw, sin_yaw * sin_pitch},
-    {         -sin_pitch,        0,           cos_pitch}
-  };
-    // clang-format on
-
-    // get R_armor2camera t_armor2camera
-    const Eigen::Vector3d & t_armor2world = xyz_in_world;
-    Eigen::Matrix3d R_armor2camera = R_camera2gimbal_.transpose() * R_gimbal2world_.transpose() * R_armor2world;
-    Eigen::Vector3d t_armor2camera = R_camera2gimbal_.transpose() * (R_gimbal2world_.transpose() * t_armor2world - t_camera2gimbal_);
-
-    // get rvec tvec
-    cv::Vec3d rvec;
-    cv::Mat R_armor2camera_cv;
-    cv::eigen2cv(R_armor2camera, R_armor2camera_cv);
-    cv::Rodrigues(R_armor2camera_cv, rvec);
-    cv::Vec3d tvec(t_armor2camera[0], t_armor2camera[1], t_armor2camera[2]);
-
-    // reproject
-    std::vector<cv::Point2f> image_points;
-    const auto & object_points = (type == ArmorType::big) ? BIG_ARMOR_POINTS : SMALL_ARMOR_POINTS;
-    cv::projectPoints(object_points, rvec, tvec, camera_matrix_, distort_coeffs_, image_points);
-    return image_points;
+    return [this, &object_points, R_world2camera, tvec, sin_pitch, cos_pitch](double yaw, std::vector<cv::Point2f> & image_points) {
+      const auto sin_yaw = std::sin(yaw);
+      const auto cos_yaw = std::cos(yaw);
+      const Eigen::Matrix3d R_armor2world{
+        {cos_yaw * cos_pitch, -sin_yaw, cos_yaw * sin_pitch},
+        {sin_yaw * cos_pitch, cos_yaw, sin_yaw * sin_pitch},
+        {-sin_pitch, 0, cos_pitch}};
+      const Eigen::Matrix3d R_armor2camera = R_world2camera * R_armor2world;
+      cv::Vec3d rvec;
+      cv::Mat R_armor2camera_cv;
+      cv::eigen2cv(R_armor2camera, R_armor2camera_cv);
+      cv::Rodrigues(R_armor2camera_cv, rvec);
+      cv::projectPoints(object_points, rvec, tvec, camera_matrix_, distort_coeffs_, image_points);
+    };
   }
 
-  double Solver::oupost_reprojection_error(Armor armor, const double & pitch)
+  std::vector<cv::Point2f> Solver::reproject_armor(const Eigen::Vector3d & xyz_in_world, double yaw, ArmorType type, ArmorName name) const
   {
-    // solve
-    const auto & object_points = (armor.type == ArmorType::big) ? BIG_ARMOR_POINTS : SMALL_ARMOR_POINTS;
-
-    cv::Vec3d rvec, tvec;
-    cv::solvePnP(object_points, armor.points, camera_matrix_, distort_coeffs_, rvec, tvec, false, cv::SOLVEPNP_IPPE);
-
-    Eigen::Vector3d xyz_in_camera;
-    cv::cv2eigen(tvec, xyz_in_camera);
-    armor.xyz_in_gimbal = R_camera2gimbal_ * xyz_in_camera + t_camera2gimbal_;
-    armor.xyz_in_world = R_gimbal2world_ * armor.xyz_in_gimbal;
-
-    cv::Mat rmat;
-    cv::Rodrigues(rvec, rmat);
-    Eigen::Matrix3d R_armor2camera;
-    cv::cv2eigen(rmat, R_armor2camera);
-    Eigen::Matrix3d R_armor2gimbal = R_camera2gimbal_ * R_armor2camera;
-    Eigen::Matrix3d R_armor2world = R_gimbal2world_ * R_armor2gimbal;
-    armor.ypr_in_gimbal = tools::eulers(R_armor2gimbal, 2, 1, 0);
-    armor.ypr_in_world = tools::eulers(R_armor2world, 2, 1, 0);
-
-    armor.ypd_in_world = tools::xyz2ypd(armor.xyz_in_world);
-
-    auto yaw = armor.ypr_in_world[0];
-    auto xyz_in_world = armor.xyz_in_world;
-
-    auto sin_yaw = std::sin(yaw);
-    auto cos_yaw = std::cos(yaw);
-
-    auto sin_pitch = std::sin(pitch);
-    auto cos_pitch = std::cos(pitch);
-
-    // clang-format off
-  const Eigen::Matrix3d _R_armor2world {
-    {cos_yaw * cos_pitch, -sin_yaw, cos_yaw * sin_pitch},
-    {sin_yaw * cos_pitch,  cos_yaw, sin_yaw * sin_pitch},
-    {         -sin_pitch,        0,           cos_pitch}
-  };
-    // clang-format on
-
-    // get R_armor2camera t_armor2camera
-    const Eigen::Vector3d & t_armor2world = xyz_in_world;
-    Eigen::Matrix3d _R_armor2camera = R_camera2gimbal_.transpose() * R_gimbal2world_.transpose() * _R_armor2world;
-    Eigen::Vector3d t_armor2camera = R_camera2gimbal_.transpose() * (R_gimbal2world_.transpose() * t_armor2world - t_camera2gimbal_);
-
-    // get rvec tvec
-    cv::Vec3d _rvec;
-    cv::Mat R_armor2camera_cv;
-    cv::eigen2cv(_R_armor2camera, R_armor2camera_cv);
-    cv::Rodrigues(R_armor2camera_cv, _rvec);
-    cv::Vec3d _tvec(t_armor2camera[0], t_armor2camera[1], t_armor2camera[2]);
-
-    // reproject
     std::vector<cv::Point2f> image_points;
-    cv::projectPoints(object_points, _rvec, _tvec, camera_matrix_, distort_coeffs_, image_points);
-
-    auto error = 0.0;
-    for (int i = 0; i < 4; i++) error += cv::norm(armor.points[i] - image_points[i]);
-    return error;
+    make_projector(xyz_in_world, type, name)(yaw, image_points);
+    return image_points;
   }
 
   // 用暴力搜索重新求 yaw，覆盖 PnP 给出的那个。
@@ -312,11 +216,15 @@ namespace auto_aim
 
     auto min_error = 1e10;
     auto best_yaw = armor.ypr_in_world[0];
+    const auto project = make_projector(armor.xyz_in_world, armor.type, armor.name);
+    std::vector<cv::Point2f> image_points;
 
     for (int i = 0; i < SEARCH_RANGE; i++)
     {
       double yaw = tools::limit_rad(yaw0 + i * CV_PI / 180.0);
-      auto error = armor_reprojection_error(armor, yaw, (i - SEARCH_RANGE / 2) * CV_PI / 180.0);
+      project(yaw, image_points);
+      double error = 0.0;
+      for (int j = 0; j < 4; ++j) error += cv::norm(armor.points[j] - image_points[j]);
 
       if (error < min_error)
       {
@@ -328,75 +236,4 @@ namespace auto_aim
     armor.ypr_in_world[0] = best_yaw;
   }
 
-  double Solver::SJTU_cost(const std::vector<cv::Point2f> & cv_refs, const std::vector<cv::Point2f> & cv_pts, const double & inclined) const
-  {
-    std::size_t size = cv_refs.size();
-    std::vector<Eigen::Vector2d> refs;
-    std::vector<Eigen::Vector2d> pts;
-    for (std::size_t i = 0u; i < size; ++i)
-    {
-      refs.emplace_back(cv_refs[i].x, cv_refs[i].y);
-      pts.emplace_back(cv_pts[i].x, cv_pts[i].y);
-    }
-    double cost = 0.;
-    for (std::size_t i = 0u; i < size; ++i)
-    {
-      std::size_t p = (i + 1u) % size;
-      // i - p 构成线段。过程：先移动起点，再补长度，再旋转
-      Eigen::Vector2d ref_d = refs[p] - refs[i];  // 标准
-      Eigen::Vector2d pt_d = pts[p] - pts[i];
-      // 长度差代价 + 起点差代价(1 / 2)（0 度左右应该抛弃)
-      double pixel_dis =  // dis 是指方差平面内到原点的距离
-        (0.5 * ((refs[i] - pts[i]).norm() + (refs[p] - pts[p]).norm()) + std::fabs(ref_d.norm() - pt_d.norm())) / ref_d.norm();
-      double angular_dis = ref_d.norm() * tools::get_abs_angle(ref_d, pt_d) / ref_d.norm();
-      // 平方可能是为了配合 sin 和 cos
-      // 弧度差代价（0 度左右占比应该大）
-      double cost_i = tools::square(pixel_dis * std::sin(inclined)) + tools::square(angular_dis * std::cos(inclined)) * 2.0;  // DETECTOR_ERROR_PIXEL_BY_SLOPE
-      // 重投影像素误差越大，越相信斜率
-      cost += std::sqrt(cost_i);
-    }
-    return cost;
-  }
-
-  double Solver::armor_reprojection_error(const Armor & armor, double yaw, const double & inclined) const
-  {
-    auto image_points = reproject_armor(armor.xyz_in_world, yaw, armor.type, armor.name);
-    auto error = 0.0;
-    for (int i = 0; i < 4; i++) error += cv::norm(armor.points[i] - image_points[i]);
-    // auto error = SJTU_cost(image_points, armor.points, inclined);
-
-    return error;
-  }
-
-  // 世界坐标到像素坐标的转换
-  std::vector<cv::Point2f> Solver::world2pixel(const std::vector<cv::Point3f> & worldPoints)
-  {
-    Eigen::Matrix3d R_world2camera = R_camera2gimbal_.transpose() * R_gimbal2world_.transpose();
-    Eigen::Vector3d t_world2camera = -R_camera2gimbal_.transpose() * t_camera2gimbal_;
-
-    cv::Mat rvec;
-    cv::Mat tvec;
-    cv::eigen2cv(R_world2camera, rvec);
-    cv::eigen2cv(t_world2camera, tvec);
-
-    std::vector<cv::Point3f> valid_world_points;
-    for (const auto & world_point : worldPoints)
-    {
-      Eigen::Vector3d world_point_eigen(world_point.x, world_point.y, world_point.z);
-      Eigen::Vector3d camera_point = R_world2camera * world_point_eigen + t_world2camera;
-
-      if (camera_point.z() > 0)
-      {
-        valid_world_points.push_back(world_point);
-      }
-    }
-    // 如果没有有效点，返回空vector
-    if (valid_world_points.empty())
-    {
-      return std::vector<cv::Point2f>();
-    }
-    std::vector<cv::Point2f> pixelPoints;
-    cv::projectPoints(valid_world_points, rvec, tvec, camera_matrix_, distort_coeffs_, pixelPoints);
-    return pixelPoints;
-  }
 }  // namespace auto_aim

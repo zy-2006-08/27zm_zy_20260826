@@ -31,17 +31,16 @@ namespace auto_aim
     max_temp_lost_count_ = yaml["max_temp_lost_count"].as<int>();
     outpost_max_temp_lost_count_ = yaml["outpost_max_temp_lost_count"].as<int>();
 
-    // 空窗后转速修正限幅, 可选键, 缺省关闭 = 原行为。
-    if (yaml["ekf_gap_vyaw_limit"]) gap_vyaw_cfg_.enable = yaml["ekf_gap_vyaw_limit"].as<bool>();
-    if (yaml["ekf_gap_s"]) gap_vyaw_cfg_.gap_s = yaml["ekf_gap_s"].as<double>();
-    if (yaml["ekf_gap_max_dvyaw"]) gap_vyaw_cfg_.max_dvyaw = yaml["ekf_gap_max_dvyaw"].as<double>();
-    if (yaml["ekf_vyaw_q"]) gap_vyaw_cfg_.vyaw_q = yaml["ekf_vyaw_q"].as<double>();
-    if (yaml["ekf_trans_q"]) gap_vyaw_cfg_.trans_q = yaml["ekf_trans_q"].as<double>();
-    if (gap_vyaw_cfg_.trans_q > 0) tools::logger()->warn("[Tracker] 平移过程噪声 v1 覆盖为 {:.0f}(原 100)", gap_vyaw_cfg_.trans_q);
-    if (gap_vyaw_cfg_.vyaw_q > 0) tools::logger()->warn("[Tracker] 转速过程噪声 v2 覆盖为 {:.0f}(原 400)", gap_vyaw_cfg_.vyaw_q);
-    if (gap_vyaw_cfg_.enable)
-      tools::logger()->warn("[Tracker] 空窗后转速限幅开启: 空窗>{:.0f}ms 时 vyaw 单帧修正限 ±{:.2f} rad/s", gap_vyaw_cfg_.gap_s * 1e3, gap_vyaw_cfg_.max_dvyaw);
-
+    auto read_noise = [&](const char * key, double & q) {
+      if (!yaml[key]) return;
+      const double value = yaml[key].as<double>();
+      if (value > 0) {
+        tools::logger()->warn("[Tracker] {} 覆盖为 {} (原 {})", key, value, q);
+        q = value;
+      }
+    };
+    read_noise("ekf_trans_q", noise_.trans_q);
+    read_noise("ekf_vyaw_q", noise_.vyaw_q);
   }
 
   std::string Tracker::state() const { return state_; }
@@ -140,16 +139,8 @@ namespace auto_aim
 
     else if (state_ == "detecting")
     {
-      if (found)
-      {
-        detect_count_++;
-        if (detect_count_ >= min_detect_count_) state_ = "tracking";
-      }
-      else
-      {
-        detect_count_ = 0;
-        state_ = "lost";
-      }
+      if (!found) state_ = "lost";
+      else if (++detect_count_ >= min_detect_count_) state_ = "tracking";
     }
 
     else if (state_ == "tracking")
@@ -196,33 +187,21 @@ namespace auto_aim
     if (!armor.pose_valid) return false;
 
     // 根据兵种优化初始化参数
-    auto is_balance = (armor.type == ArmorType::big) && (armor.name == ArmorName::three || armor.name == ArmorName::four || armor.name == ArmorName::five);
-
-    if (is_balance)
+    if (armor.name == ArmorName::outpost || armor.name == ArmorName::base)
     {
-      Eigen::VectorXd P0_dig{{1, 64, 1, 64, 1, 64, 0.4, 100, 1, 1, 1}};
-      target_ = Target(armor, t, 0.2, 2, P0_dig);
+      const bool outpost = armor.name == ArmorName::outpost;
+      Eigen::VectorXd P0_dig{{1, 64, 1, 64, 1, outpost ? 81. : 64., 0.4, 100, 1e-4, 0, 0}};
+      target_ = Target(armor, t, outpost ? 0.2765 : 0.3205, 3, P0_dig);
     }
-
-    else if (armor.name == ArmorName::outpost)
-    {
-      Eigen::VectorXd P0_dig{{1, 64, 1, 64, 1, 81, 0.4, 100, 1e-4, 0, 0}};
-      target_ = Target(armor, t, 0.2765, 3, P0_dig);
-    }
-
-    else if (armor.name == ArmorName::base)
-    {
-      Eigen::VectorXd P0_dig{{1, 64, 1, 64, 1, 64, 0.4, 100, 1e-4, 0, 0}};
-      target_ = Target(armor, t, 0.3205, 3, P0_dig);
-    }
-
     else
     {
+      const bool is_balance = armor.type == ArmorType::big &&
+        (armor.name == ArmorName::three || armor.name == ArmorName::four || armor.name == ArmorName::five);
       Eigen::VectorXd P0_dig{{1, 64, 1, 64, 1, 64, 0.4, 100, 1, 1, 1}};
-      target_ = Target(armor, t, 0.2, 4, P0_dig);
+      target_ = Target(armor, t, 0.2, is_balance ? 2 : 4, P0_dig);
     }
 
-    target_.gap_vyaw_cfg = gap_vyaw_cfg_;
+    target_.noise = noise_;
     return true;
   }
   // 更新已有目标（跟踪中每帧调用）。这就是卡尔曼滤波"预测-更新"的完整一轮：

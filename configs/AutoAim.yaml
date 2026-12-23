@@ -78,14 +78,12 @@ min_detect_count: 5  # 连续检测确认帧数
 max_temp_lost_count: 11  # 普通目标允许暂时丢失的帧数
 outpost_max_temp_lost_count: 75  # 前哨站允许暂时丢失的帧数
 
-# 五、车端相关（明填 6 项，另核对 1 项默认限幅）
+# 五、车端相关（明填 5 项，另核对 1 项默认限幅）
 # 瞄准修正｜固定偏差先核对标定。角度用度，距离用米。
 yaw_offset: -0.45  # 水平角修正
 pitch_offset: 1.2  # 俯仰角修正
 
-# 水平限制｜按实际经过时间计算。10 由旧步长 0.05° / 主循环名义等待 5 ms 换算，非实测。
-yaw_slew_rate_deg_s: 10  # 连续水平角指令变化率上限（°/s）
-# yaw_feedforward_limit_deg_s 沿用默认 60°/s，前馈限幅仍生效。
+# 水平角直接采用 MPC 结果。yaw_feedforward_limit_deg_s 默认 60°/s，只限制速度前馈。
 
 # 跟随误差门限｜与第六节 fire_trans_aim_tol_deg 共同判断。
 fire_cmd_gimbal_tol_deg: 2.0  # 云台与指令的角差上限（°）
@@ -95,26 +93,15 @@ max_yaw_acc: 50
 # 俯仰限幅是防振和减轻拖影的临时保护，代价是跟随变慢；未验证稳定前不要提高。
 max_pitch_acc: 25
 
-# 六、通用规则（策17项）｜默认项见 doc/规划器换车核对表.md。
-# 高低速切换｜进入阈值高于退出阈值，避免临界转速反复切换。
-spin_select_tau: 0.6  # 转速低通滤波时间常数（s）
-spin_enter_high: 1.5  # 进入高速的转速（rad/s）
-spin_exit_high: 0.3  # 退出高速的转速（rad/s）
-
+# 六、通用规则（10 项）｜默认项见 doc/规划器换车核对表.md。
 # 开火窗口与确认｜按板面全宽（m）计算，左右各取一半。末尾带下划线的键名不可改。
 small_armor_tolerance: 0.05  # 小装甲板
 big_armor_tolerance: 0.22  # 大装甲板
 tower_and_base_armor_tolerance_: 0.10  # 前哨站和基地
 # 刚进窗口就退出或换板时误触发，检查退出宽度和等待时间。
 fire_exit_scale: 2.0  # 已开火时窗口放宽倍数，1 关闭迟滞
-fire_confirm_time: 0.05  # 低速连续在窗内的确认时间（s），0 不等待
-fire_switch_settle_time: 0.07  # 低速换板后的稳定等待时间（s）
-
-# 高速旋转目标｜小板窗口在两档转速之间线性插值，区间外取对应端点宽度。
-# 慢端转速沿用默认 3 rad/s。
-high_spin_armor_tolerance_slow: 0.08  # 慢端宽度（m），0 关闭插值
-high_spin_window_vyaw_fast: 6.5  # 快端转速（rad/s）
-high_spin_armor_tolerance: 0.025  # 快端宽度（m），0 沿用普通小板窗口
+fire_confirm_time: 0.05  # 连续在窗内的确认时间（s），0 不等待
+fire_switch_settle_time: 0.07  # 换板后的稳定等待时间（s）
 
 # 平移与急刹判定｜急刹保持时间沿用默认 0.15 s。
 fire_brake_decel: 3.0  # 急刹减速度阈值（m/s²），0 关闭急刹判断
@@ -123,22 +110,9 @@ fire_brake_decel: 3.0  # 急刹减速度阈值（m/s²），0 关闭急刹判断
 fire_trans_aim_tol_deg: 4.0  # 指令与预测板的角差上限（°）
 # fire_cmd_gimbal_tol_deg 在第五节。
 
-# 平移观测拟合｜二阶拟合，不直接替换滤波位置。
-obs_fit_enable: true
-
 # 两轴 MPC 共用权重，分别求解；各轴加速度约束在第五节。
 mpc_Q: [9e6, 0]
 mpc_R: [1]
-
-# 七、旧车经验补偿（明填 4 项，另有 1 项默认门限）｜不是实测硬件常数，换车不要照搬。
-# 判定附加时间 = max(下限, 截距 + 斜率 × 水平距离)，不参与相机对时。
-decision_delay_intercept: 0.095  # s
-decision_delay_slope: -0.005  # s/m
-decision_delay_floor: 0.030  # s
-
-# 高速单向窗口偏移
-high_spin_left_shift: 0.015  # 目标左移时的窗口偏移（m），正值向右，0 关闭
-# high_spin_left_shift_min_speed 沿用默认 0.5 m/s，单向补偿仍生效。
 
 # 附录：历史标定留档（不生效）｜不可与现用标定混用，支架变动后必须重新标定。
 # 6mm camera

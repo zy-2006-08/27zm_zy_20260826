@@ -119,9 +119,6 @@ def overview(r: Report, total: Window) -> list[str]:
         ("筛后非空", filtered),
         ("解算成功", frame_ratio(total.solved, total.obs_total)),
         ("对时丢弃", f"{r.dropped} 帧（仅汇总周期）" if r.dropped is not None else "未记录"),
-        ("观测拟合", (f"有目标调用 {r.fit_inputs}，执行 {r.fit_solved}，通过 {r.fit_valid}，写入副本 {r.fit_used}。"
-                    "按规划调用计，不是图像帧数；写入可能含之前的平滑量，不代表效果变好。")
-                   if r.fit_inputs is not None else "未记录"),
         ("角点精修", pct(r.refine_ok, r.refine_total) + (" 成功" if r.refine_total else "")),
         ("云台指令", sent),
         ("主机写入", writes),
@@ -133,6 +130,8 @@ def overview(r: Report, total: Window) -> list[str]:
         ("EKF 估计转速", mean_and_peak(r, total, lambda w: w.vyaw, "rad/s")),
         ("EKF 估计车速", mean_and_peak(r, total, lambda w: w.speed, "m/s")),
     ]
+    if r.fit_inputs is not None:
+        rows.append(("旧版观测拟合", f"有目标调用 {r.fit_inputs}，执行 {r.fit_solved}，通过 {r.fit_valid}，写入副本 {r.fit_used}。按规划调用计，不是图像帧数。"))
     return [f"  {pad(k, 14)}{v}" for k, v in rows]
 
 

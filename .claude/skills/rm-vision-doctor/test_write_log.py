@@ -45,7 +45,7 @@ class WriteLogTest(unittest.TestCase):
         text = self.render_messages(fmt % (10, 4, 3, 1), fmt % (5, 0, 0, 2), fmt % (1, 2, 1, 1))
         self.assertIn('有目标调用 15，执行 4，通过 3，写入副本 3', text)
         self.assertIn('有目标调用 0，执行 0，通过 0，写入副本 0', self.render_messages(fmt % (0, 0, 0, 0)))
-        self.assertRegex(self.render_messages(self.old), r'观测拟合 +未记录')
+        self.assertNotIn('观测拟合', self.render_messages(self.old))
 
     def test_first_check_priority(self):
         clamp = '[pitch] 越界被限幅'

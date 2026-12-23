@@ -43,8 +43,11 @@ namespace auto_aim
 
     const auto & yaw = *yaw_solver_->work;
     const auto & pitch = *pitch_solver_->work;
+    float yaw_velocity = yaw.x(1, HALF_HORIZON);
+    if (vehicle_.yaw_vel_limit > 0 && std::abs(yaw_velocity) > vehicle_.yaw_vel_limit)
+      yaw_velocity = std::copysign(vehicle_.yaw_vel_limit, yaw_velocity);
     return {{float(tools::limit_rad(yaw.x(0, HALF_HORIZON) + yaw0)),
-             float(yaw.x(1, HALF_HORIZON)), float(yaw.u(0, HALF_HORIZON))},
+             yaw_velocity, float(yaw.u(0, HALF_HORIZON))},
             {float(pitch.x(0, HALF_HORIZON)), float(pitch.x(1, HALF_HORIZON)), float(pitch.u(0, HALF_HORIZON))}};
   }
 }

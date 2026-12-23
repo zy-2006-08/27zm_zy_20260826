@@ -49,6 +49,8 @@ int main(int argc, char ** argv)
   };
   const Target first = make_target(ArmorName::three);
   const Target other = make_target(ArmorName::four);
+  // 只修改测试用的非 const 副本，不给生产接口保留改写 EKF 状态的入口。
+  auto state = [](Target & t) -> Eigen::VectorXd & { return const_cast<Eigen::VectorXd &>(t.ekf_x()); };
   // 单独运行安全判据，失败要返回非零，不能把复现风险算成通过。
   if (argc == 2)
   {
@@ -76,7 +78,7 @@ int main(int argc, char ** argv)
 
     Planner continuous(config), interrupted(config);
     auto moving = first;
-    moving.shift_center(0, 0, 1., 0);
+    state(moving)[1] = 1.;
     sample(continuous, moving, 0);
     sample(interrupted, moving, 0);
     interrupted.invalidate_track();
@@ -166,8 +168,28 @@ int main(int argc, char ** argv)
     check(!original.empty() && uses_noise(original.front(), 200), "existing A target retains its noise");
     check(!second.empty() && uses_noise(second.front(), 300), "B target uses its own noise");
     check(!plain.empty() && uses_noise(plain.front(), 100), "missing noise key uses default");
+    auto zero = tracker("ekf_trans_q: 0\nekf_vyaw_q: 0\n");
+    const auto fallback = acquire(zero, start);
+    check(!fallback.empty() && uses_noise(fallback.front(), 100) && fallback.front().noise.vyaw_q == 400,
+          "zero overrides keep default process noise");
     check(!original.empty() && !rebuilt.empty() && rebuilt.front().track_id() != original.front().track_id() &&
           uses_noise(rebuilt.front(), 200), "rebuilt A target retains A noise");
+
+    // dt=0 隔离运动预测，只比较朝向观测权重。
+    auto still = first, rotating = first, lens_change = first;
+    state(rotating)[7] = 4.;
+    lens_change.update_count_ = 50;
+    lens_change.cam_is_short = false;
+    auto measured = observation(ArmorName::three);
+    measured.ypr_in_world[0] = 0.15;
+    for (auto * t : {&still, &rotating, &lens_change}) {
+      t->predict(0.);
+      t->update(measured);
+    }
+    check(rotating.ekf_x()[6] > 0 && still.ekf_x()[6] == rotating.ekf_x()[6] && still.ekf().P.isApprox(rotating.ekf().P),
+          "same observation weight regardless of spin");
+    check(lens_change.update_count_ == 51 && lens_change.ekf_x()[6] < still.ekf_x()[6],
+          "lens switch still reduces trust at update 51");
 
     auto tr = tracker("");
     std::list<Armor> invalid{observation(ArmorName::three)};
@@ -240,110 +262,73 @@ int main(int argc, char ** argv)
     };
     check(rejected_setting("mpc_Q", "[1]"), "reject undersized state weights");
     check(rejected_setting("mpc_R", "[1,2]"), "reject oversized input weights");
-    check(rejected_setting("Q_yaw", "[1,0]"), "reject retired axis weights");
-    check(rejected_setting("low_speed_yaw_step_limit_deg", "0.05"), "reject per-call step setting");
-    check(rejected_setting("yaw_slew_rate_deg_s", "0") && rejected_setting("yaw_slew_rate_deg_s", ".nan"),
-          "reject invalid yaw slew rate");
+    check(rejected_setting("yaw_feedforward_limit_deg_s", ".nan"), "reject nonfinite feedforward limit");
     check(rejected_setting("yaw_feedforward_limit_deg_s", "-1"), "reject negative feedforward limit");
-    check(rejected_setting("high_spin_left_shift_min_speed", "invalid"), "reject malformed optional shift threshold");
-    check(rejected_setting("obs_fit_enable", "invalid"), "reject malformed optional flag");
-    check(rejected_setting("trans_accel_gain", "1.0"), "reject retired acceleration path");
-    check(rejected_setting("high_speed_delay_time", "0.03"), "reject retired speed delay");
-    check(rejected_setting("decision_delay_slope", ".nan"), "reject non-finite decision delay");
-    check(rejected_setting("decision_delay_floor", "-0.01"), "reject negative decision delay floor");
+    for (const char * key : retired_planner_keys)
+      check(rejected_setting(key, "1"), key);
 
-    const auto yaml = YAML::LoadFile(config);
-    const DecisionDelay delay{yaml["decision_delay_intercept"].as<double>(), yaml["decision_delay_slope"].as<double>(),
-                              yaml["decision_delay_floor"].as<double>()};
-    for (double d : {0., 2., 3., 4., 8., 13., 20.})
-    {
-      const double previous = .030 + std::max(0., .055 + (d - 2.) / 2. * (.045 - .055));
-      check(std::abs(delay.at(d) - previous) < 1e-12, "decision delay retains interpolation, extrapolation and floor");
-    }
-
-    // 同一份观测强制分到不同转速档，隔离状态门限与真实运动的影响。
-    auto forced = YAML::LoadFile(config);
-    forced["spin_enter_high"] = 0.;
-    forced["spin_exit_high"] = 0.;
-    std::ofstream(path) << forced;
-    Planner normal(config), high_mode(path);
+    Planner normal(config);
     auto angled = observation(ArmorName::three);
     angled.ypr_in_world[0] = .55;
     Target t(angled, start, .23, 4, Eigen::VectorXd::Ones(11));
-    const auto slow = sample(normal, t, 0);
-    const auto fast = sample(high_mode, t, 0);
-    check(slow.control && fast.control && normal.debug_xyza.isApprox(high_mode.debug_xyza) &&
-          slow.yaw == fast.yaw && slow.pitch == fast.pitch && slow.yaw_vel == fast.yaw_vel &&
-          slow.pitch_vel == fast.pitch_vel && slow.yaw_acc == fast.yaw_acc && slow.pitch_acc == fast.pitch_acc,
-          "spin mode alone cannot replace the selected plate or MPC motion");
-    t.shift_center(0, .5, 0, 0);
-    const auto slow_step = sample(normal, t, 5);
-    const auto fast_step = sample(high_mode, t, 5);
-    const double step = forced["yaw_slew_rate_deg_s"].as<double>() * .005 / 57.3;
-    check(slow_step.control && fast_step.control && slow_step.yaw == fast_step.yaw &&
-          std::abs(slow_step.yaw - slow.yaw - step) < 1e-6 && slow_step.yaw_vel == 0 &&
-          fast_step.yaw_vel == 0 && slow_step.yaw_acc == 0 && fast_step.yaw_acc == 0,
-          "both modes bound the same horizontal step and clear feedforward");
+    const auto initial = sample(normal, t, 0);
+    state(t)[2] += .5;
+    const auto first_step = sample(normal, t, 5);
+    check(initial.control && first_step.control && std::abs(first_step.yaw - initial.yaw) > 1. / 57.3,
+          "no position ramp after MPC");
     const auto duplicate = sample(normal, t, 5);
     const auto earlier = sample(normal, t, 3);
-    check(duplicate.yaw == slow_step.yaw && earlier.yaw == slow_step.yaw && earlier.yaw_vel == 0 && earlier.yaw_acc == 0,
-          "no new yaw budget on repeated or backwards time");
+    check(!duplicate.control && !duplicate.fire && !earlier.control && !earlier.fire && !sample(normal, t, 4).control,
+          "duplicate and backwards timestamps cannot publish or rewind the clock");
     const auto next = sample(normal, t, 15);
-    const auto split = sample(normal, t, 25);
-    const auto whole = sample(high_mode, t, 25);
-    check(next.control && split.control && whole.control && std::abs(next.yaw - slow_step.yaw - 2 * step) < 1e-6 &&
-          std::abs(whole.yaw - fast_step.yaw - 4 * step) < 1e-6 && std::abs(split.yaw - whole.yaw) < 1e-6,
-          "two 10 ms steps and one 20 ms step give the same bounded yaw travel");
-    const auto resumed = sample(high_mode, t, 250);
-    check(resumed.control && resumed.yaw > whole.yaw + 45 * step, "long gap resets the horizontal step reference");
-    t.shift_center(0, 0, 1., 0);
-    check(sample(normal, t, 255).control && sample(high_mode, t, 255).control &&
-          normal.debug_fire_trans_ && !high_mode.debug_fire_trans_,
-          "the common motion state still distinguishes translation from fast spin");
+    check(next.control && !next.fire, "fresh time resumes motion without inheriting confirmation");
+    auto cap_config = YAML::LoadFile(config);
+    cap_config["yaw_feedforward_limit_deg_s"] = 1.;
+    std::ofstream(path) << cap_config;
+    Planner capped(path), default_cap(config);
+    auto lateral = first;
+    state(lateral)[3] = 1.;
+    const auto limited = sample(capped, lateral, 0);
+    const auto uncapped = sample(default_cap, lateral, 0);
+    const auto & point = default_cap.debug_xyza;
+    check(uncapped.control && std::abs(uncapped.target_yaw - std::atan2(point.y(), point.x()) - yaw / 57.3) < 1e-6,
+          "decision and reference use the same prediction time");
+    check(limited.control && uncapped.control && std::abs(uncapped.yaw_vel) > 1. / 57.3 &&
+          std::abs(std::abs(limited.yaw_vel) - 1. / 57.3) < 1e-6 && limited.yaw == uncapped.yaw &&
+          limited.yaw_acc == uncapped.yaw_acc, "velocity cap preserves MPC position and acceleration");
+    state(t)[1] = 1.;
+    check(sample(normal, t, 255).control && normal.debug_fire_trans_, "translation still checks feedback");
   }
   {
-    Planner fit(config), baseline(config);
-    auto moving = first;
-    moving.shift_center(0, 0, 1., 0);
-    // 同一条 EKF 轨迹，只改变观测里的横向速度。9 点覆盖 160 ms，避开窗口边界。
-    auto history = [&](double vy) {
-      auto t = moving;
-      for (int ms = -160; ms <= 0; ms += 20)
-        t.obs_hist.push_back({start + std::chrono::milliseconds(ms), 4.5 + ms * .001, vy * ms * .001});
-      return t;
-    };
-    const auto valid = history(.5);
-    const auto plain = sample(baseline, moving, 0);
-    check(plain.control && !baseline.debug_obs_fit_solved_ && !baseline.debug_obs_fit_raw_ok_ &&
-          !baseline.debug_obs_fit_used_, "no history skips observation fit");
-    const auto cold = sample(fit, valid, 0);
-    check(cold.control && fit.debug_obs_fit_solved_ && fit.debug_obs_fit_raw_ok_ &&
-          !fit.debug_obs_fit_used_ && fit.debug_obs_fit_raw_.y() > .01 && fit.debug_obs_fit_applied_.isZero() &&
-          cold.target_yaw == plain.target_yaw, "first accepted fit does not change target yaw");
-
-    const auto rejected = sample(baseline, history(5.), 10);
-    check(rejected.control && baseline.debug_obs_fit_solved_ && !baseline.debug_obs_fit_raw_ok_ &&
-          !baseline.debug_obs_fit_used_, "excessive shift rejected after solving");
-    const auto corrected = sample(fit, valid, 10);
-    const double dy = fit.debug_obs_fit_applied_.y();
-    check(corrected.control && fit.debug_obs_fit_solved_ && fit.debug_obs_fit_raw_ok_ && fit.debug_obs_fit_used_ &&
-          dy > .01 && std::abs(fit.debug_xyza.y() - baseline.debug_xyza.y() - dy) < 1e-6,
-          "accepted correction reaches the predicted plate on the planning copy");
-    check(std::abs(corrected.target_yaw - rejected.target_yaw) > 1e-4, "correction changes public target yaw");
-    check(sample(fit, valid, 230).control && fit.debug_obs_fit_raw_ok_ && !fit.debug_obs_fit_used_ &&
-          fit.debug_obs_fit_applied_.isZero(), "first fit after a long gap is not applied");
-    auto switched = valid;
-    switched.last_id = (valid.last_id + 1) % 4;
-    check(sample(fit, switched, 240).control && fit.debug_obs_fit_raw_ok_ && !fit.debug_obs_fit_used_ &&
-          fit.debug_obs_fit_applied_.isZero(), "first fit on another plate is not applied");
-    check(!sample(fit, std::nullopt, 250).control && !fit.debug_obs_fit_solved_ &&
-          !fit.debug_obs_fit_raw_ok_ && !fit.debug_obs_fit_used_, "missing target clears all fit flags");
-    auto invalid_id = valid;
+    // 相同观测时间表下，快速旋转也不能跳过统一的确认等待。
+    const auto confirm_ms = std::lround(YAML::LoadFile(config)["fire_confirm_time"].as<double>() * 1000);
+    for (double rate : {-6., 6.})
+    {
+      Planner reference(config), rotating(config);
+      auto t = make_target(ArmorName::three);
+      // 旧测试的固定零位不再落窗；先验证窗外拒绝，再用固定的对齐反馈隔离确认计时。
+      auto probe = refresh(t, 0);
+      state(probe)[7] = rate;
+      const auto outside = sample(reference, probe, 0);
+      check(outside.control && !outside.fire && (reference.debug_fire_gate_ & 1), "rotation outside window is blocked");
+      bool held = true;
+      for (int ms = 0; ms < confirm_ms; ms += 5)
+      {
+        auto frame = refresh(t, ms);
+        state(frame)[7] = rate;
+        rotating.clock_override = start + std::chrono::milliseconds(ms);
+        const auto r = rotating.plan(frame, 24.4, outside.target_yaw * 57.3);
+        held = held && r.control && !r.fire && rotating.debug_fire_gate_ == 0;
+      }
+      check(confirm_ms > 5 && held, "rotation cannot bypass confirmation inside the window");
+    }
+  }
+  {
+    auto invalid_id = first;
     invalid_id.last_id = -2;
     check(invalid_id.last_armor_id() == -1, "negative plate index is invalid");
-    invalid_id.last_id = static_cast<int>(valid.armor_xyza_list().size());
-    check(invalid_id.last_armor_id() == -1 && sample(fit, invalid_id, 260).control && !fit.debug_obs_fit_solved_,
-          "out-of-range plate skips fit even with a full history");
+    invalid_id.last_id = static_cast<int>(first.armor_xyza_list().size());
+    check(invalid_id.last_armor_id() == -1, "out-of-range plate index is invalid");
   }
   Planner p(config);
   const auto initial = sample(p, first, 0);
@@ -428,7 +413,7 @@ int main(int argc, char ** argv)
 
   Planner reference(config);
   auto high = make_target(ArmorName::four);
-  high.shift_center(-2., 0., 0., 0.);
+  state(high)[0] -= 2.;
   sample(p, high, 188);
   const auto cold = sample(reference, first, 190);
   const auto switched = sample(p, first, 190);
@@ -438,9 +423,9 @@ int main(int argc, char ** argv)
 
   Planner brake(config);
   auto moving = make_target(ArmorName::three);
-  moving.shift_center(0, 0, 1., 0);
+  state(moving)[1] = 1.;
   sample(brake, moving, 0);
-  moving.shift_center(0, 0, -1., 0);
+  state(moving)[1] = 0.;
   sample(brake, moving, 40);
   check((brake.debug_fire_gate_ & 8) != 0, "brake hold established");
   sample(brake, first, 45);

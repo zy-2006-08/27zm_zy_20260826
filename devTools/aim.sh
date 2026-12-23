@@ -34,7 +34,7 @@ case "${1:-status}" in
     status|*)
         if running; then echo "aim: RUNNING"; else echo "aim: not running"; fi
         if [ -f "$LOG" ]; then
-            grep -a "fps::" "$LOG" | tail -n 100 | awk '{s+=$NF;n++} END{if(n) printf "recent avg fps: %.1f\n", s/n}'
+            grep -a "fps::" "$LOG" | tail -n 100 | awk '$NF ~ /^[0-9]+([.][0-9]+)?$/ {s+=$NF;n++} END{if(n) printf "recent avg fps: %.1f\n", s/n}'
             tail -n 5 "$LOG" | cut -c1-160
         fi ;;
 esac

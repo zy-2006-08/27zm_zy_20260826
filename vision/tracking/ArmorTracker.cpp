@@ -19,7 +19,7 @@ namespace auto_aim
   }
 
   Tracker::Tracker(const std::string & config_path, Solver * solver)
-  : solver_{solver}, detect_count_(0), temp_lost_count_(0), state_{"lost"}, last_timestamp_(std::chrono::steady_clock::now())
+  : solver_{solver}, detect_count_(0), temp_lost_count_(0), state_{"lost"}
   {
     auto yaml = YAML::LoadFile(config_path);
     enemy_color_str_ = yaml["enemy_color"].as<std::string>();
@@ -55,27 +55,31 @@ namespace auto_aim
 
   // 三个入口不能互换：仅 sb_track 按优先级排序，auto 颜色映射与 track 相反；
   // 仅 track 处理模式切换；test_track 不接收状态样本。
-  std::list<Target> Tracker::sb_track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
-                                     std::optional<TrackSample> sample, bool cam_is_short, bool use_enemy_color)
+  bool Tracker::begin_frame(std::chrono::steady_clock::time_point t, bool has_sample)
   {
-    auto dt = tools::delta_time(t, last_timestamp_);
+    // 回放首帧可能早于构造时刻；只与本实例上次收到的帧比较。
+    if (last_timestamp_ && t <= *last_timestamp_) return false;
+    const double dt = last_timestamp_ ? tools::delta_time(t, *last_timestamp_) : 0.;
     last_timestamp_ = t;
-
-    if (!sample)
+    if (!has_sample)
     {
       tools::logger()->error("[Tracker] 缺少跟踪状态样本");
-      return {};
+      return false;
     }
-    if (enemy_color_str_ == "auto") enemy_color_ = (sample->enemy_color == 0) ? Color::blue : Color::red;
-
-    target_.cam_is_short = cam_is_short;
-
-    // 时间间隔过长，说明可能发生了相机离线
     if (state_ != "lost" && dt > 0.1)
     {
       tools::logger()->warn("[Tracker] Large dt: {:.3f}s", dt);
       state_ = "lost";
     }
+    return true;
+  }
+
+  std::list<Target> Tracker::sb_track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
+                                     std::optional<TrackSample> sample, bool cam_is_short, bool use_enemy_color)
+  {
+    if (!begin_frame(t, sample.has_value())) return {};
+    if (enemy_color_str_ == "auto") enemy_color_ = (sample->enemy_color == 0) ? Color::blue : Color::red;
+    target_.cam_is_short = cam_is_short;
     // 过滤掉非我方装甲板
     armors.remove_if([&](const auto_aim::Armor & a) { return a.color != enemy_color_; });
 
@@ -129,23 +133,9 @@ namespace auto_aim
   std::list<Target> Tracker::track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
                                   std::optional<TrackSample> sample, bool cam_is_short, bool use_enemy_color)
   {
-    auto dt = tools::delta_time(t, last_timestamp_);
-    last_timestamp_ = t;
-    if (!sample)
-    {
-      tools::logger()->error("[Tracker] 缺少跟踪状态样本");
-      return {};
-    }
+    if (!begin_frame(t, sample.has_value())) return {};
     if (enemy_color_str_ == "auto") enemy_color_ = (sample->enemy_color == 0) ? Color::red : Color::blue;
-
     target_.cam_is_short = cam_is_short;
-
-    // 时间间隔过长，说明可能发生了相机离线
-    if (state_ != "lost" && dt > 0.1)
-    {
-      tools::logger()->warn("[Tracker] Large dt: {:.3f}s", dt);
-      state_ = "lost";
-    }
     // 过滤掉非我方装甲板
     armors.remove_if([&](const auto_aim::Armor & a) { return a.color != enemy_color_; });
 
@@ -230,17 +220,8 @@ namespace auto_aim
 
   std::list<Target> Tracker::test_track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t, bool cam_is_short, bool use_enemy_color)
   {
-    auto dt = tools::delta_time(t, last_timestamp_);
-    last_timestamp_ = t;
-
+    if (!begin_frame(t, true)) return {};
     target_.cam_is_short = cam_is_short;
-
-    // 时间间隔过长，说明可能发生了相机离线
-    if (state_ != "lost" && dt > 0.1)
-    {
-      tools::logger()->warn("[Tracker] Large dt: {:.3f}s", dt);
-      state_ = "lost";
-    }
     // 过滤掉非我方装甲板
     armors.remove_if([&](const auto_aim::Armor & a) { return a.color != enemy_color_; });
 
@@ -302,7 +283,7 @@ namespace auto_aim
   //   lost       完全没目标。见到一块板就进 detecting。
   //   detecting  疑似发现，还在攒证据。连续 found 累计到 min_detect_count 才升级 tracking；
   //              中间断一帧就立刻掉回 lost（要求连续，不容忍抖动）。
-  //   tracking   稳定跟踪中。只有 tracking 和 temp_lost 会把 Target 交给上层去打。
+  //   tracking   稳定跟踪中。detecting 和 temp_lost 也可能返回目标，非空不代表已跟稳。
   //   temp_lost  短暂丢失：被己方车挡住、目标转到背面、识别抖了一帧，都属于这类。
   //              这期间 EKF 继续靠预测往前推，不喂新观测；
   //              连续丢超过 max_temp_lost_count 帧才判定真丢，回到 lost。

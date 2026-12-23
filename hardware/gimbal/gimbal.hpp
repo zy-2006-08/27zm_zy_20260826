@@ -77,9 +77,8 @@ namespace io
     float pitch;            // 由反馈四元数换算，单位度
     uint8_t mode;           // 直接取自收包的 mode 字段（gimbal.cpp:314）
     uint8_t enemy_color;    // !串口 color，即 CAN2 0x558 的 bit0。实机 track() 按 0 红、1 蓝过滤。
-    float bullet_speed;     // 弹速，单位 m/s，弹道解算用
-    uint16_t bullet_count;  // 子弹累计发射数。上层靠它跳变来判断"是否刚开了一枪"
-                            // （RobotMain.cpp:94 的 fired 判断）
+    float bullet_speed;     // 协议字段 m/s；配套电控当前填写常量，非测速反馈
+    uint16_t bullet_count;  // 配套电控当前固定填 0，不能据此统计实际发数
     std::chrono::steady_clock::time_point received_at{};  // 零值表示尚未收到有效姿态
     bool has_pose_time{};
     uint32_t pose_time_us{};

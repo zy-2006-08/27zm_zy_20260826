@@ -153,6 +153,38 @@ int main(int argc, char ** argv)
           recovered.front().track_id() == steady.front().track_id() &&
           recovered.front().last_measurement() == start + 140ms, "valid pose resumes the same track");
 
+    for (int entry = 0; entry < 3; ++entry)
+    {
+      auto ordered = tracker("");
+      auto feed = [&](Clock::time_point t) {
+        std::list<Armor> armors{observation(ArmorName::three)};
+        armors.front().color = Color::blue;
+        if (entry == 0) return ordered.track(armors, t, TrackSample{1, 0});
+        if (entry == 1) return ordered.sb_track(armors, t, TrackSample{0, 0});
+        return ordered.test_track(armors, t);
+      };
+      const auto first_frame = feed(start);
+      const auto duplicate = feed(start);
+      const auto older = feed(start - 200ms);
+      const auto replay = feed(start);
+      const auto next = feed(start + 20ms);
+      check(duplicate.empty() && older.empty() && replay.empty() && !first_frame.empty() && !next.empty() &&
+            next.front().track_id() == first_frame.front().track_id() && ordered.get_update_count() == 1 &&
+            next.front().last_measurement() == start + 20ms && ordered.state() == "detecting",
+            entry == 0 ? "track rejects duplicate and older frames without rewinding" :
+            entry == 1 ? "sb_track rejects duplicate and older frames without rewinding" :
+                         "test_track rejects duplicate and older frames without rewinding");
+    }
+
+    auto invalid_state = observation(ArmorName::three);
+    invalid_state.xyz_in_world[0] = std::numeric_limits<double>::quiet_NaN();
+    check(Target(invalid_state, start, .23, 4, Eigen::VectorXd::Ones(11)).diverged(),
+          "reject non-finite position even with a valid radius");
+    Eigen::VectorXd covariance = Eigen::VectorXd::Ones(11);
+    covariance[1] = std::numeric_limits<double>::infinity();
+    check(Target(observation(ArmorName::three), start, .23, 4, covariance).diverged(),
+          "reject non-finite covariance even with a valid state");
+
     auto rejected = [&](const char * values) {
       std::ofstream(path) << "R_gimbal2imubody: " << values << '\n';
       try { Solver invalid_solver(path); }
@@ -161,6 +193,8 @@ int main(int argc, char ** argv)
     };
     check(rejected("[1, 0]"), "reject truncated calibration before mapping");
     check(rejected("[1,0,0,0,1,0,0,0,.nan]"), "reject non-finite calibration");
+    check(rejected("[1,0,0,0,1,0,0,0,-1]"), "reject mirrored calibration");
+    check(rejected("[0,0,0,0,0,0,0,0,0]"), "reject degenerate calibration");
   }
   Planner p(config);
   const auto initial = sample(p, first, 0);

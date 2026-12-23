@@ -1,5 +1,6 @@
 // 独立离线检查。同步 RobotMain 及各构造函数的读取契约，不链接设备或规划器。
 #include <yaml-cpp/yaml.h>
+#include "tools/math_tools.hpp"
 
 #include <cmath>
 #include <iostream>
@@ -251,10 +252,13 @@ namespace
       float fps = cfg["camera_fps"].as<float>(0);
       if (!std::isfinite(fps) || fps <= 0) r.error("camera_fps 海康分支要求有限正 float");
     }
-    for (string k : {"gimbal_y1", "gimbal_p2", "gimbal_r3"})
+    if (!tools::valid_gimbal_axes(cfg["gimbal_y1"].as<int>(), cfg["gimbal_p2"].as<int>(), cfg["gimbal_r3"].as<int>()))
+      r.error("gimbal_y1 轴索引与 gimbal_p2、gimbal_r3 必须分别使用不同的轴（±1/±2/±3）");
+    for (string k : {"R_camera2gimbal", "R_gimbal2imubody"})
     {
-      int axis = cfg[k].as<int>();
-      if (axis < -3 || axis > 3 || axis == 0) r.error(k + " 轴索引须为 ±1/±2/±3");
+      const auto data = cfg[k].as<std::vector<double>>();
+      if (!tools::valid_rotation(Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(data.data())))
+        r.error(k + " 须为右手正交旋转矩阵");
     }
     const string color = text("enemy_color");
     if (color != "auto" && color != "blue" && color != "red") r.error("enemy_color 应为 auto/blue/red，其他值会落到 blue");
@@ -298,6 +302,8 @@ namespace
                                   "[1]", "[1,0]", "[1,2,3]", "[1,2,3,4,5]", "[1,0,0,0,1,0,0,0,1]"};
         string v = samples[f.type];
         if (f.key == "camera_name") v = "hikrobot";
+        if (f.key == "gimbal_p2") v = "2";
+        if (f.key == "gimbal_r3") v = "3";
         if (f.key == "enemy_color") v = "auto";
         if (f.key == "yolo_name") v = "yolov8";
         if (f.key == "shoot_latency_far_dist" || f.key == "max_lightbar_ratio" || f.key == "max_armor_ratio") v = "2";
@@ -331,6 +337,10 @@ namespace
     test("", "obs_fit_enable: 0.2\n", "obs_fit_enable 类型");
     test("shoot_latency_far_dist: 2", "shoot_latency_far_dist: 1", "绝对差须 >0.1");
     test("gimbal_y1: 1", "gimbal_y1: 0", "gimbal_y1 轴索引");
+    test("gimbal_p2: 2", "gimbal_p2: -2", "低速离板角继承 leaving_angle=1", false);
+    test("gimbal_p2: 2", "gimbal_p2: -1", "轴索引");
+    test("R_camera2gimbal: [1,0,0,0,1,0,0,0,1]", "R_camera2gimbal: [1,0,0,0,1,0,0,0,-1]", "R_camera2gimbal 须为右手正交旋转矩阵");
+    test("R_gimbal2imubody: [1,0,0,0,1,0,0,0,1]", "R_gimbal2imubody: [0,0,0,0,0,0,0,0,0]", "R_gimbal2imubody 须为右手正交旋转矩阵");
     return failures ? 1 : 0;
   }
 }

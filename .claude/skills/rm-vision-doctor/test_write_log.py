@@ -1,9 +1,12 @@
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'devTools'))
+import fireprobe_stats
 from log_summary import read_log, render
 sys.path.pop(0)
 
@@ -40,9 +43,29 @@ class WriteLogTest(unittest.TestCase):
                                     'FIREPROBE CMD face=1', 'FIREPROBE SHOT face=2 bullets=15',
                                     'FIREPROBE CMD face=3')
         self.assertRegex(text, r'00:00:00 +- +85% +70% +60% +- +2 +3\.1 +2\.5 +1\.3 ')
-        self.assertIn('CMD 开火请求 2 条', text)
-        self.assertIn('SHOT 板端弹数计数增加记录 1 条', text)
+        self.assertIn('CMD 请求上升沿记录 2 条', text)
+        self.assertIn('SHOT 计数字段增加记录 1 条', text)
         self.assertIn('非实际发数', text)
+
+    def test_no_shot_feedback(self):
+        text = self.render_messages('FIREPROBE CMD face=1 pface=2 id=0 bullets=0')
+        self.assertIn('SHOT 计数字段增加记录 0 条', text)
+        self.assertIn('计数固定为 0，缺少 SHOT 不代表 0 发', text)
+
+    def test_fireprobe_mixed_formats_use_face_not_pface(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'sample.log'
+            path.write_text(
+                'FIREPROBE CMD face=1 id=0 yaw_err=0 pitch_err=0 vyaw=2 r=0.2\n'
+                'FIREPROBE CMD face=3.0 pface=-9.0 id=1 yaw_err=0 pitch_err=0 vyaw=2 r=0.2 bullets=0\n'
+                'FIREPROBE SHOT face=5.0 pface=8.0 id=1 yaw_err=0 pitch_err=0 vyaw=2 r=0.2\n')
+            with redirect_stdout(StringIO()) as output:
+                fireprobe_stats.main(path)
+        text = output.getvalue()
+        self.assertIn('CMD 请求上升沿记录 2 条', text)
+        self.assertIn('队列目标的估计角度', text)
+        self.assertIn('拟合系数 tau = -17.5 ms', text)
+        self.assertNotIn('开火偏', text)
 
     def test_mixed_observations(self):
         text = self.render_messages(self.old, self.new, self.raw, self.pose)

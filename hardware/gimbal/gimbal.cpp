@@ -23,8 +23,8 @@ namespace io
     this->gimbal_yaw2vision = tools::read<int>(yaml, "gimbal_y1");
     this->gimbal_pitch2vision = tools::read<int>(yaml, "gimbal_p2");
     this->gimbal_roll2vision = tools::read<int>(yaml, "gimbal_r3");
-    for (int axis : {gimbal_yaw2vision, gimbal_pitch2vision, gimbal_roll2vision})
-      if (axis == 0 || axis < -3 || axis > 3) throw std::invalid_argument("invalid gimbal axis mapping");
+    if (!tools::valid_gimbal_axes(gimbal_yaw2vision, gimbal_pitch2vision, gimbal_roll2vision))
+      throw std::invalid_argument("invalid gimbal axis mapping: expected axes 1, 2, 3 exactly once, with either sign");
 
     try
     {

@@ -64,11 +64,15 @@ namespace auto_aim
         if (!std::isfinite(v)) throw std::invalid_argument(key + ": non-finite calibration");
       return data;
     };
-    auto R_gimbal2imubody_data = calibration("R_gimbal2imubody", 9);
-    auto R_camera2gimbal_data = calibration("R_camera2gimbal", 9);
+    auto rotation = [&](const std::string & key) {
+      const auto data = calibration(key, 9);
+      Eigen::Matrix3d r = Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(data.data());
+      if (!tools::valid_rotation(r)) throw std::invalid_argument(key + ": invalid rotation matrix");
+      return r;
+    };
+    R_gimbal2imubody_ = rotation("R_gimbal2imubody");
+    R_camera2gimbal_ = rotation("R_camera2gimbal");
     auto t_camera2gimbal_data = calibration("t_camera2gimbal", 3);
-    R_gimbal2imubody_ = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_gimbal2imubody_data.data());
-    R_camera2gimbal_ = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_camera2gimbal_data.data());
     t_camera2gimbal_ = Eigen::Matrix<double, 3, 1>(t_camera2gimbal_data.data());
 
     // 相机内参：camera_matrix 是 3x3 的 fx/fy/cx/cy（焦距与光心，单位像素）；

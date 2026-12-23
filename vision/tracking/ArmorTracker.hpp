@@ -53,10 +53,11 @@ namespace auto_aim
     std::string state_;
     Target::GapVyawConfig gap_vyaw_cfg_;
     Target target_;
-    std::chrono::steady_clock::time_point last_timestamp_;
+    std::optional<std::chrono::steady_clock::time_point> last_timestamp_;
     bool last_mode_was_zero_ = false;  // 首帧没有上一帧，不触发 0 → 1 切换。
     bool cam_is_switch = false, last_cam_is_short = true;
 
+    bool begin_frame(std::chrono::steady_clock::time_point t, bool has_sample);
     void state_machine(bool found);
 
     bool set_target(std::list<Armor> & armors, std::chrono::steady_clock::time_point t);

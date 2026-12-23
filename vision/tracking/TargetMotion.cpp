@@ -632,6 +632,7 @@ namespace auto_aim
   // 检查滤波器半径是否发散
   bool Target::diverged() const
   {
+    if (!ekf_.x.allFinite() || !ekf_.P.allFinite()) return true;
     auto r_ok = ekf_.x[8] > 0.05 && ekf_.x[8] < 0.5;
     auto l_ok = ekf_.x[8] + ekf_.x[9] > 0.05 && ekf_.x[8] + ekf_.x[9] < 0.5;
     // ★2026-09-27: 两层装甲板高度差 x[10] 也纳入发散判断。

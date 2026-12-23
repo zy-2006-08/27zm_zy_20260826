@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include "FrameTiming.hpp"
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
@@ -12,13 +13,19 @@ namespace robot_debug
 {
   void plot_plan(
     tools::Plotter & plotter, double elapsed, const io::GimbalState & gs, const auto_aim::Plan & plan,
-    const std::optional<auto_aim::Target> & target, float tx_pitch, bool fired)
+    const std::optional<auto_aim::Target> & target, float tx_pitch, bool bullet_count_increased)
   {
     nlohmann::json data;
     data["t"] = elapsed;
 
-    data["gimbal_yaw"] = gs.yaw;
-    data["gimbal_pitch"] = gs.pitch;
+    const bool fresh_rx = frame_timing::fresh(frame_timing::Clock::now(), gs.received_at);
+    data["gimbal_rx_fresh"] = fresh_rx ? 1 : 0;
+    if (fresh_rx)
+    {
+      data["gimbal_yaw"] = gs.yaw;
+      data["gimbal_pitch"] = gs.pitch;
+      data["bullet_count_increased"] = bullet_count_increased ? 1 : 0;
+    }
 
     if (target.has_value())
     {
@@ -28,14 +35,12 @@ namespace robot_debug
       data["plan_yaw_acc"] = plan.yaw_acc;
 
       data["plan_pitch"] = plan.pitch * 57.3;  // 弹道原始值（正 = 抬头）
-      // 实际发给电控的值（负 = 抬头, 已取反并限幅）。第一步就看这两条:
-      // plan_pitch 应为 +8 左右, tx_pitch 应为 -8 左右。
+      // 请求值，负 = 抬头，已取反并限幅；不表示对端采用。
       data["tx_pitch"] = tx_pitch * 57.3;
       data["plan_pitch_vel"] = plan.pitch_vel;
       data["plan_pitch_acc"] = plan.pitch_acc;
 
       data["fire"] = plan.fire ? 1 : 0;
-      data["fired"] = fired ? 1 : 0;
 
       // ★单位: plan.target_* 是弧度, 必须乘 57.3 转成度。
       //   否则和同图的 plan_yaw / plan_pitch (已转度) 差 57 倍, 曲线看起来

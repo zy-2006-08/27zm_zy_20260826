@@ -3,9 +3,26 @@
 
 #include <Eigen/Geometry>
 #include <chrono>
+#include <cstdlib>
 
 namespace tools
 {
+  inline bool valid_gimbal_axes(int yaw, int pitch, int roll)
+  {
+    bool seen[4]{};
+    for (int axis : {yaw, pitch, roll})
+    {
+      if (axis < -3 || axis > 3 || axis == 0 || seen[std::abs(axis)]) return false;
+      seen[std::abs(axis)] = true;
+    }
+    return true;
+  }
+
+  inline bool valid_rotation(const Eigen::Matrix3d & rotation)
+  {
+    return rotation.allFinite() && rotation.isUnitary(1e-6) && rotation.determinant() > 0;
+  }
+
   // 将弧度值限制在(-pi, pi]
   double limit_rad(double angle);
 

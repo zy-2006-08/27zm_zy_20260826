@@ -89,7 +89,7 @@ namespace auto_aim
     bool last_cam_is_short = true;
     std::chrono::steady_clock::time_point cam_is_switch_time_point;  //相机切换时间点；
 
-    int update_count_;
+    int update_count_ = 0;
 
     private:
     inline static std::atomic<std::uint64_t> next_track_id_{1};

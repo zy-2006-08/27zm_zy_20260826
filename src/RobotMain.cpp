@@ -135,7 +135,7 @@ int main(int argc, char * argv[])
     auto next_probe = t0;
     auto next_clock_log = t0 + 2s;
     frame_timing::Time last_invalidation{};
-    uint16_t last_bullet_count = 0;              //记住上一轮的子弹计数，用来检测"是不是刚打出去一发"
+    uint16_t last_bullet_count = 0;
 
     while (!quit)
     {
@@ -230,8 +230,8 @@ int main(int argc, char * argv[])
         debug_aim_queue.push(std::nullopt);
 
       // ===== CMDPROBE (临时诊断, 可整段删除) =====
-      // 50Hz 记录"发出去的指令"和"云台实际角度", 用来判断震动是视觉乱发还是电控跟不上。
-      //   cmd_p  = 发给电控的 pitch(度, 电控约定 负=抬头)   gs_p = 云台实际 pitch(度, 视觉约定 正=抬头)
+      // 每 4 次有效请求记录一次。gs 是本轮开始时的反馈快照，不是这次写入的回执。
+      //   cmd_p = 请求 pitch(度, 电控约定 负=抬头)   gs_p = 反馈 pitch(度, 视觉约定 正=抬头)
       //   两者应满足 gs_p ≈ -cmd_p。cmd_pv / cmd_pa 为速度/加速度前馈(度/s, 度/s^2)。
       {
         static int cmd_cnt = 0;
@@ -242,23 +242,18 @@ int main(int argc, char * argv[])
             plan.yaw_vel * 57.2958f, gs.pitch, gs.yaw, plan.fire ? 1 : 0);
       }
       // ===== /CMDPROBE =====
-      // 边沿检测，跟你检测按键上升沿一个套路：子弹累计计数变大了，说明刚打出去一发。fired 只用于画曲线，方便你对比"下令开火"和"实际打出"之间的延迟。
-      auto fired = gs.bullet_count > last_bullet_count;
+      const bool bullet_count_increased = gs.bullet_count > last_bullet_count;
       last_bullet_count = gs.bullet_count;
 
       // ===== FIREPROBE (临时诊断, 可整段删除) =====
-      // 电控在 mode 从 1 变 2 的【上升沿】拨一发(Shoot.cpp UD_BP_FIRE), 所以这里在同一个上升沿记一条 CMD。
-      // gs.bullet_count 增加时再记一条 SHOT(若电控/裁判系统不回传弹数, 就只有 CMD)。
-      //   face      = 开火瞬间, 最接近正对我方的那块板偏离正对位置多少度(0 = 正对, 负 = 正在转来, 正 = 已转过)
-      //   yaw_err   = 指令 yaw - 云台实际 yaw (度)
-      //   pitch_err = 指令 pitch 与云台实际 pitch 之差 (度, 已换算到同一约定)
-      // 不装弹也能用: 看 face 的分布判断开火时机, 看 yaw_err/pitch_err 判断开火时云台是否已到位。
+      // CMD 是请求上升沿；SHOT 仅表示计数字段增加。两者都不能证明实际执行。
+      // face 来自队列中的目标估计；角差使用本轮开始时的反馈，不是同一时刻的实测。
       {
         static bool last_fire = false;
         const bool fire_now = plan.control && plan.fire;
         const bool fire_edge = fire_now && !last_fire;
         last_fire = fire_now;
-        if ((fire_edge || fired) && target.has_value())
+        if ((fire_edge || bullet_count_increased) && target.has_value())
         {
           const auto ex = target->ekf_x();
           const double cazim = std::atan2(ex[2], ex[0]);
@@ -286,7 +281,8 @@ int main(int argc, char * argv[])
       }
       // ===== /FIREPROBE =====
 
-      robot_debug::plot_plan(plotter, tools::delta_time(std::chrono::steady_clock::now(), t0), gs, plan, target, tx_pitch, fired);
+      robot_debug::plot_plan(plotter, tools::delta_time(std::chrono::steady_clock::now(), t0), gs, plan, target,
+                             tx_pitch, bullet_count_increased);
 
       if ((mapped || clock_debug) && !quit && frame_timing::Clock::now() >= next_probe)
       {
@@ -341,7 +337,7 @@ int main(int argc, char * argv[])
         pose = gimbal.try_mapped_q(times->pose_query, frame_timing::pose_wait);
       }
     }
-    else pose = gimbal.try_q(t - offset, frame_timing::pose_wait);
+    else if (t > previous_observation) pose = gimbal.try_q(t - offset, frame_timing::pose_wait);
     const auto aligned = frame_timing::Clock::now();
     if (!pose || !frame_timing::fresh(aligned, t))
     {
@@ -427,10 +423,11 @@ int main(int argc, char * argv[])
     // recor.record(img, q, t);
 
     auto now = std::chrono::steady_clock::now();
-    double fps = 1. / tools::delta_time(now, last_t);
-    // tools::draw_text(img, "fps: "+std::to_string(fps), cv::Point(40, 130));
+    if (last_t != frame_timing::Time{} && now > last_t)
+      tools::logger()->info("fps:: {:.2f}", 1. / tools::delta_time(now, last_t));
+    else
+      tools::logger()->info("fps:: n/a");
     last_t = now;
-    tools::logger()->info("fps:: {:.2f}", fps);  //并打印帧率。
 
     auto ypr = tools::eulers(q, 2, 1, 0);  //四元数转欧拉角
 

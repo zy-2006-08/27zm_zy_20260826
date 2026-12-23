@@ -86,7 +86,8 @@ def overview(r: Report, total: Window) -> list[str]:
         if known < total.sent:
             writes += ("，" if known else "") + f"结果未知 {total.sent - known} 帧（旧日志或统计不全）"
         writes += "；是否超时、电控是否接收或采用均未知"
-    fire = f"CMD 开火请求 {total.fires} 条，SHOT 板端弹数计数增加记录 {r.shots} 条（均非实际发数）"
+    fire = (f"CMD 请求上升沿记录 {total.fires} 条，SHOT 计数字段增加记录 {r.shots} 条（均非实际发数）。"
+            "当前电控源码将计数固定为 0，缺少 SHOT 不代表 0 发。")
     rows = [
         ("处理帧率", f"平均 {total.frames / run:.0f} 帧/秒" if total.frames and run > 0 else "-"),
         ("观测口径", "分母为进入检测的已对齐处理帧；非空比例不是准确率，旧日志只计筛后非空"),
@@ -97,7 +98,7 @@ def overview(r: Report, total: Window) -> list[str]:
         ("云台指令", sent),
         ("主机写入", writes),
         ("指令模式切换", f"{r.mode_switches} 条"),
-        ("开火记录", fire),
+        ("FIREPROBE", fire),
         ("处理间隔过长", f"{total.lags} 次（相邻跟踪处理帧时间戳相差超过 0.1 秒）"),
         ("pitch 限幅", f"{r.pitch_clamps} 次（视觉要的角度超出机械行程时会被限幅）"),
         ("PnP 单板距离", mean_and_peak(r, total, lambda w: w.dist, "米")),
@@ -128,7 +129,7 @@ def timeline(r: Report) -> list[str]:
     dur = int(r.duration()) + 1
     step = next((s for s in STEPS if dur / s <= 20), STEPS[-1])
     cols = [("开始", 10), ("处理帧率", 10), ("检测非空", 10), ("筛后非空", 10), ("解算成功", 10),
-            ("mode!=0", 9), ("CMD请求", 9), ("PnP距离m", 10), ("EKF转速", 9), ("EKF车速", 9)]
+            ("mode!=0", 9), ("CMD上升沿", 11), ("PnP距离m", 10), ("EKF转速", 9), ("EKF车速", 9)]
     lines = [f"【按时间看】（每 {step} 秒一行；PnP 单板距离，EKF 估计转速 rad/s、车速 m/s）",
              "  " + "".join(pad(name, n) for name, n in cols) + "提示"]
     assert r.first is not None

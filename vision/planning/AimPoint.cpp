@@ -5,7 +5,7 @@
 
 namespace auto_aim
 {
-  Eigen::Vector2d Planner::aim_point(const Target & target, double bullet_speed)
+  Planner::AimResult Planner::aim_point(const Target & target, double bullet_speed) const
   {
     Eigen::Vector3d xyz;
     double yaw;
@@ -71,7 +71,7 @@ namespace auto_aim
     //   注意: plan 在调 aim_point 之前已 predict(fly_time), 所以这里的板朝向是【子弹到达时刻】的。
     //
 
-    if (!high_spin) selected_spin_armor_ = -1;
+    int spin_armor_id = -1;
     if (high_spin)
     {
       const double cx = ekf_x[0];
@@ -79,7 +79,6 @@ namespace auto_aim
       const double center_azim = std::atan2(cy, cx);
       const double spin_sign = ekf_x(7) > 0 ? 1.0 : -1.0;
 
-      int best = -1;
       double best_d = -1e10;
       for (int i = 0; i < static_cast<int>(armor_num); i++)
       {
@@ -88,14 +87,13 @@ namespace auto_aim
         if (d > best_d)
         {
           best_d = d;
-          best = i;
+          spin_armor_id = i;
         }
       }
 
-      selected_spin_armor_ = best;   // 记下瞄的是哪块板, check_fire 高速开火判定用同一块
-      if (best >= 0)
+      if (spin_armor_id >= 0)
       {
-        const auto & p = armor_xyza_list[best];
+        const auto & p = armor_xyza_list[spin_armor_id];
         const double r_i = std::hypot(p[0] - cx, p[1] - cy);  // 该板自身半径(两层半径可能不同)
         xyz = Eigen::Vector3d(cx - r_i * std::cos(center_azim), cy - r_i * std::sin(center_azim), p[2]);
         min_dist = xyz.head<2>().norm();
@@ -103,17 +101,16 @@ namespace auto_aim
       }
     }
 
-    debug_xyza = Eigen::Vector4d(xyz.x(), xyz.y(), xyz.z(), yaw);
-
     auto azim = std::atan2(xyz.y(), xyz.x());
     auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
     if (bullet_traj.unsolvable) throw std::runtime_error("Unsolvable bullet trajectory!");
 
-    return {tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_};
+    return {{tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_},
+            {xyz.x(), xyz.y(), xyz.z(), yaw}, spin_armor_id};
   }
 
   // 前哨站还没稳定时，仍使用原来的备用瞄准点；禁发由 check_fire 处理。
-  Eigen::Vector2d Planner::outpost_aim(const Target & target, double bullet_speed)
+  Planner::AimResult Planner::outpost_aim(const Target & target, double bullet_speed) const
   {
     Eigen::Vector3d xyz;
     double yaw;
@@ -191,12 +188,12 @@ namespace auto_aim
       }
       aim_point_z = armor_xyza_list[middle_armor_id](2);
     }
-    debug_xyza = Eigen::Vector4d(aim_point_x, aim_point_y, aim_point_z, yaw);
 
     auto azim = std::atan2(aim_point_y, aim_point_x);
     auto bullet_traj = tools::Trajectory(bullet_speed, min_dist1, aim_point_z);
     if (bullet_traj.unsolvable) throw std::runtime_error("Unsolvable bullet trajectory!");
 
-    return {tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_};
+    return {{tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_},
+            {aim_point_x, aim_point_y, aim_point_z, yaw}};
   }
 }

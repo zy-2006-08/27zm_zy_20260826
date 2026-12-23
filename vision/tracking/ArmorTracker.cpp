@@ -30,23 +30,23 @@ namespace auto_aim
     normal_temp_lost_count_ = max_temp_lost_count_;
 
     // 空窗后转速修正限幅, 可选键, 缺省关闭 = 原行为。
-    if (yaml["ekf_gap_vyaw_limit"]) Target::gap_vyaw_cfg.enable = yaml["ekf_gap_vyaw_limit"].as<bool>();
-    if (yaml["ekf_gap_s"]) Target::gap_vyaw_cfg.gap_s = yaml["ekf_gap_s"].as<double>();
-    if (yaml["ekf_gap_max_dvyaw"]) Target::gap_vyaw_cfg.max_dvyaw = yaml["ekf_gap_max_dvyaw"].as<double>();
-    if (yaml["ekf_vyaw_q"]) Target::gap_vyaw_cfg.vyaw_q = yaml["ekf_vyaw_q"].as<double>();
-    if (yaml["ekf_trans_q"]) Target::gap_vyaw_cfg.trans_q = yaml["ekf_trans_q"].as<double>();
-    if (Target::gap_vyaw_cfg.trans_q > 0) tools::logger()->warn("[Tracker] 平移过程噪声 v1 覆盖为 {:.0f}(原 100)", Target::gap_vyaw_cfg.trans_q);
-    if (yaml["ekf_angle_r_scale"]) Target::gap_vyaw_cfg.angle_r_scale = yaml["ekf_angle_r_scale"].as<double>();
-    if (yaml["ekf_angle_r_max_vyaw"]) Target::gap_vyaw_cfg.angle_r_max_vyaw = yaml["ekf_angle_r_max_vyaw"].as<double>();
-    if (yaml["ekf_angle_r_warmup"]) Target::gap_vyaw_cfg.angle_r_warmup = yaml["ekf_angle_r_warmup"].as<int>();
-    if (yaml["ekf_angle_r_gate_deg"]) Target::gap_vyaw_cfg.angle_r_gate = yaml["ekf_angle_r_gate_deg"].as<double>() / 57.3;
-    if (yaml["ekf_angle_r_bypass_frames"]) Target::gap_vyaw_cfg.angle_r_bypass_frames = yaml["ekf_angle_r_bypass_frames"].as<int>();
-    if (yaml["ekf_angle_r_min_vyaw"]) Target::gap_vyaw_cfg.angle_r_min_vyaw = yaml["ekf_angle_r_min_vyaw"].as<double>();
-    if (Target::gap_vyaw_cfg.angle_r_scale != 1.0)
-      tools::logger()->warn("[Tracker] 板朝向观测噪声放大 x{:.0f} (仅 |vyaw|<{:.1f} rad/s)", Target::gap_vyaw_cfg.angle_r_scale, Target::gap_vyaw_cfg.angle_r_max_vyaw);
-    if (Target::gap_vyaw_cfg.vyaw_q > 0) tools::logger()->warn("[Tracker] 转速过程噪声 v2 覆盖为 {:.0f}(原 400)", Target::gap_vyaw_cfg.vyaw_q);
-    if (Target::gap_vyaw_cfg.enable)
-      tools::logger()->warn("[Tracker] 空窗后转速限幅开启: 空窗>{:.0f}ms 时 vyaw 单帧修正限 ±{:.2f} rad/s", Target::gap_vyaw_cfg.gap_s * 1e3, Target::gap_vyaw_cfg.max_dvyaw);
+    if (yaml["ekf_gap_vyaw_limit"]) gap_vyaw_cfg_.enable = yaml["ekf_gap_vyaw_limit"].as<bool>();
+    if (yaml["ekf_gap_s"]) gap_vyaw_cfg_.gap_s = yaml["ekf_gap_s"].as<double>();
+    if (yaml["ekf_gap_max_dvyaw"]) gap_vyaw_cfg_.max_dvyaw = yaml["ekf_gap_max_dvyaw"].as<double>();
+    if (yaml["ekf_vyaw_q"]) gap_vyaw_cfg_.vyaw_q = yaml["ekf_vyaw_q"].as<double>();
+    if (yaml["ekf_trans_q"]) gap_vyaw_cfg_.trans_q = yaml["ekf_trans_q"].as<double>();
+    if (gap_vyaw_cfg_.trans_q > 0) tools::logger()->warn("[Tracker] 平移过程噪声 v1 覆盖为 {:.0f}(原 100)", gap_vyaw_cfg_.trans_q);
+    if (yaml["ekf_angle_r_scale"]) gap_vyaw_cfg_.angle_r_scale = yaml["ekf_angle_r_scale"].as<double>();
+    if (yaml["ekf_angle_r_max_vyaw"]) gap_vyaw_cfg_.angle_r_max_vyaw = yaml["ekf_angle_r_max_vyaw"].as<double>();
+    if (yaml["ekf_angle_r_warmup"]) gap_vyaw_cfg_.angle_r_warmup = yaml["ekf_angle_r_warmup"].as<int>();
+    if (yaml["ekf_angle_r_gate_deg"]) gap_vyaw_cfg_.angle_r_gate = yaml["ekf_angle_r_gate_deg"].as<double>() / 57.3;
+    if (yaml["ekf_angle_r_bypass_frames"]) gap_vyaw_cfg_.angle_r_bypass_frames = yaml["ekf_angle_r_bypass_frames"].as<int>();
+    if (yaml["ekf_angle_r_min_vyaw"]) gap_vyaw_cfg_.angle_r_min_vyaw = yaml["ekf_angle_r_min_vyaw"].as<double>();
+    if (gap_vyaw_cfg_.angle_r_scale != 1.0)
+      tools::logger()->warn("[Tracker] 板朝向观测噪声放大 x{:.0f} (仅 |vyaw|<{:.1f} rad/s)", gap_vyaw_cfg_.angle_r_scale, gap_vyaw_cfg_.angle_r_max_vyaw);
+    if (gap_vyaw_cfg_.vyaw_q > 0) tools::logger()->warn("[Tracker] 转速过程噪声 v2 覆盖为 {:.0f}(原 400)", gap_vyaw_cfg_.vyaw_q);
+    if (gap_vyaw_cfg_.enable)
+      tools::logger()->warn("[Tracker] 空窗后转速限幅开启: 空窗>{:.0f}ms 时 vyaw 单帧修正限 ±{:.2f} rad/s", gap_vyaw_cfg_.gap_s * 1e3, gap_vyaw_cfg_.max_dvyaw);
 
     last_cam_is_short = true;
   }
@@ -386,6 +386,7 @@ namespace auto_aim
 
     auto & armor = armors.front();
     solver_->solve(armor);
+    if (!armor.pose_valid) return false;
 
     // 根据兵种优化初始化参数
     auto is_balance = (armor.type == ArmorType::big) && (armor.name == ArmorName::three || armor.name == ArmorName::four || armor.name == ArmorName::five);
@@ -414,6 +415,7 @@ namespace auto_aim
       target_ = Target(armor, t, 0.2, 4, P0_dig);
     }
 
+    target_.gap_vyaw_cfg = gap_vyaw_cfg_;
     return true;
   }
   // 更新已有目标（跟踪中每帧调用）。这就是卡尔曼滤波"预测-更新"的完整一轮：
@@ -437,6 +439,7 @@ namespace auto_aim
       if (armor.name == target_.name && armor.type == target_.armor_type)
       {
         solver_->solve(armor);
+        if (!armor.pose_valid) return false;
         target_.update(armor);
         found = true;
         break;  // 找到最优匹配后立即退出

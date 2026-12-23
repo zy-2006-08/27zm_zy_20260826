@@ -1,4 +1,4 @@
-"""读一份日志, 按秒统计帧数、识别率、云台指令、开火、距离、转速和警告。
+"""读一份日志, 按秒统计处理帧、观测、云台指令、请求、距离、转速和警告。
 
 给 log_summary.py 用, 自己不单独运行。只用标准库, 兼容 Python 3.8。
 """
@@ -13,7 +13,8 @@ from pathlib import Path
 ANSI = re.compile(r"\x1b\[[0-9;]*m")  # 终端颜色码, screen 录下来的 aim_screen.log 里有
 HEAD = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\] \[(\w+)\] (.*)")
 FRAME = re.compile(r"^(fps::|\[\d+\] yolo: )")  # 兼容旧日志中的 [帧号] yolo:
-DETECT = re.compile(r"近2秒 (\d+) 帧, 有目标 (\d+) 帧")
+OBS = re.compile(r"\[观测\] 近2秒 (\d+) 帧, 检测非空 (\d+) 帧, 筛后非空 (\d+) 帧, 解算成功 (\d+) 帧")
+LEGACY = re.compile(r"\[识别率\] 近2秒 (\d+) 帧, 有目标 (\d+) 帧")
 REFINE = re.compile(r"角点精修 (\d+)/(\d+) 成功")
 SENT = re.compile(r"\[Gimbal\] (?:近2秒发出|本周期尝试写) (\d+) 帧")
 SENT_ON = re.compile(r"\((\d+) 帧\)")
@@ -23,7 +24,7 @@ VYAW = re.compile(r" vyaw=([-\d.]+)")
 SPEED = re.compile(r" v=([-\d.]+)")
 NUMBER = re.compile(r"(^|[^A-Za-z_])-?\d+(\.\d+)?")
 LEVELS = {"warning": "警告", "error": "错误", "critical": "严重"}
-PERIODIC = ("[识别率]", "[Gimbal] 近2秒", "[Gimbal] 本周期尝试写")  # 周期汇总单独统计, 不算进警告
+PERIODIC = ("[观测]", "[识别率]", "[Gimbal] 近2秒", "[Gimbal] 本周期尝试写")  # 周期汇总单独统计, 不算进警告
 
 
 @dataclass
@@ -50,8 +51,11 @@ class Window:
     """一段时间里的累计量。先按 1 秒一格记, 输出时再合并成更长的段, 所以是可变的。"""
 
     frames: int = 0
-    det_total: int = 0
+    obs_total: int = 0  # 只有新日志有检测非空和解算成功两项
     det_hit: int = 0
+    solved: int = 0
+    filtered_total: int = 0
+    filtered_hit: int = 0
     sent: int = 0  # 新旧日志都只算尝试，旧日志没有主机写结果
     sent_on: int = 0
     host_full: int = 0
@@ -66,8 +70,11 @@ class Window:
 
     def merge(self, o: Window) -> None:
         self.frames += o.frames
-        self.det_total += o.det_total
+        self.obs_total += o.obs_total
         self.det_hit += o.det_hit
+        self.solved += o.solved
+        self.filtered_total += o.filtered_total
+        self.filtered_hit += o.filtered_hit
         self.sent += o.sent
         self.sent_on += o.sent_on
         self.host_full += o.host_full
@@ -89,8 +96,8 @@ class Report:
     last: datetime | None = None
     main_start: float | None = None  # 处理第一帧的时刻(秒), 在这之前算启动阶段
     seconds: dict[int, Window] = field(default_factory=dict)
-    det_min: int = 100
-    det_low: int = 0
+    filtered_min: int = 100
+    filtered_low: int = 0
     refine_ok: int = 0
     refine_total: int = 0
     sent_zero: int = 0
@@ -113,21 +120,31 @@ def add_abs(avg: Avg, pattern: re.Pattern[str], msg: str) -> None:
 
 
 def add_periodic(r: Report, w: Window, msg: str) -> None:
-    """处理每 2 秒一条的汇总行: 识别率、角点精修、云台指令。"""
+    """处理每 2 秒一条的汇总行: 观测、角点精修、云台指令。"""
     if "近2秒" not in msg and not msg.startswith("[Gimbal] 本周期尝试写"):
         return
-    det, refine, sent = DETECT.search(msg), REFINE.search(msg), SENT.search(msg)
-    if msg.startswith("[识别率]") and det:
-        total, hit = int(det.group(1)), int(det.group(2))
-        w.det_total += total
-        w.det_hit += hit
-        pct = 100 * hit // total if total else 0
-        r.det_min = min(r.det_min, pct)
-        r.det_low += pct < 50
-    elif refine:
+    obs, legacy = OBS.match(msg), LEGACY.match(msg)
+    if obs or legacy:
+        if obs:
+            total, detected, hit, solved = map(int, obs.groups())
+            if not 0 <= solved <= hit <= detected <= total:
+                return
+            w.obs_total += total
+            w.det_hit += detected
+            w.solved += solved
+        else:
+            total, hit = map(int, legacy.groups())
+        if not total or hit > total:
+            return
+        w.filtered_total += total
+        w.filtered_hit += hit
+        pct = 100 * hit // total
+        r.filtered_min = min(r.filtered_min, pct)
+        r.filtered_low += pct < 50
+    elif refine := REFINE.search(msg):
         r.refine_ok += int(refine.group(1))
         r.refine_total += int(refine.group(2))
-    elif sent:
+    elif sent := SENT.search(msg):
         attempts = int(sent.group(1))
         w.sent += attempts
         on = SENT_ON.search(msg)
@@ -154,7 +171,7 @@ def add_line(r: Report, t: datetime, level: str, msg: str) -> None:
     if FRAME.match(msg):
         w.frames += 1
         r.main_start = sec if r.main_start is None else r.main_start
-    elif msg.startswith("RAWPROBE n=") and " i=0 " in msg:
+    elif msg.startswith("POSEPROBE "):
         add_abs(w.dist, DIST, msg)
     elif msg.startswith("PROBE "):
         add_abs(w.vyaw, VYAW, msg)

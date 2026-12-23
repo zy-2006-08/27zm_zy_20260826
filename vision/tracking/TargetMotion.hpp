@@ -133,7 +133,7 @@ namespace auto_aim
       int angle_r_bypass_frames = 30;
       double angle_r_min_vyaw = 0.0;  // rad/s, |vyaw| 低于它(目标基本没在转)时不放大
     };
-    static GapVyawConfig gap_vyaw_cfg;
+    GapVyawConfig gap_vyaw_cfg;
 
     private:
     std::chrono::steady_clock::time_point last_update_t_{};  // 上一次观测更新的时刻

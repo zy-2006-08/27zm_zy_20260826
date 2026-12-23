@@ -55,15 +55,28 @@ namespace auto_aim
     bool invalidated_ = false;
     void begin_track(std::uint64_t id);
     void update_spin_select(const Target & target);
-    bool is_high_spin(const Target & target);
+    bool is_high_spin(const Target & target) const;
     void correct_translation(Target & target, double flight_time);
-    Eigen::Vector2d aim_point(const Target & target, double bullet_speed);
-    Eigen::Vector2d outpost_aim(const Target & target, double bullet_speed);
-    Trajectory make_trajectory(Target target, double yaw0, double bullet_speed);
+    struct AimResult
+    {
+      Eigen::Vector2d yaw_pitch;
+      Eigen::Vector4d xyza;
+      int spin_armor_id = -1;
+    };
+    AimResult aim_point(const Target & target, double bullet_speed) const;
+    AimResult outpost_aim(const Target & target, double bullet_speed) const;
+    Trajectory make_trajectory(Target target, double yaw0, double bullet_speed) const;
     Plan solve_mpc(const Trajectory & trajectory, double yaw0);
-    void follow_target(Plan & plan, const Target & target, const Eigen::Vector2d & yaw_pitch);
+    static bool armor_yaw_changed(double current, double previous);
+    void follow_target(Plan & plan, const Target & target, const AimResult & aim);
     bool check_outpost(Plan & plan, const Target & target);
-    bool check_fire(const Target & target, double gimbal_yaw, double command_yaw, bool outpost_ready);
+    struct FireDecision
+    {
+      bool fire;
+      double target_yaw;
+    };
+    FireDecision check_fire(const Target & target, int spin_armor_id, double gimbal_yaw,
+                            double command_yaw, bool outpost_ready);
 
     double yaw_offset_;
     double pitch_offset_;
@@ -74,7 +87,6 @@ namespace auto_aim
     double leaving_angle_;  // 反陀螺: 当前板转过正对位置多少度后切到下一块(rad), 读 yaml leaving_angle
 
     double fire_extra_delay_;  // s，历史附加量，不是实测链路延迟
-    double aim_target_yaw;
     // 开火迟滞 + 进窗确认(yaml fire_exit_scale / fire_confirm_time, 均可缺省)
     double fire_exit_scale_ = 1.0;    // 开火后窗口放宽倍数, 1.0 = 无迟滞(原行为)
     double fire_confirm_time_ = 0.0;  // s，低速确认时间；即使为零也需要第二次观测。
@@ -97,8 +109,6 @@ namespace auto_aim
     double high_spin_armor_tolerance_slow_ = 0.0;  // m, 高速分支慢端(<= vyaw_slow)窗口, 0 = 不插值
     double high_spin_window_vyaw_slow_ = 3.0;      // rad/s, 这个转速及以下用宽窗口
     double high_spin_window_vyaw_fast_ = 7.0;      // rad/s, 这个转速及以上用 high_spin_armor_tolerance
-    int selected_spin_armor_ = -1;        // aim_point() 高速分支本次选中的瞄准板(每次调用都会覆盖)
-    int fire_lock_armor_id_ = -1;             // 本周期云台真正在等的那块板, check_fire 高速开火判定锁定它
     double low_speed_coming_angle_ = 60.0 / 57.3;   // 低速: 板还差多少度转正就开始追它
     double low_speed_leaving_angle_ = 20.0 / 57.3;  // 低速: 板转过正对多少度就放弃、换下一块
 

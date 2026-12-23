@@ -40,14 +40,13 @@ def apply(overlay: Path):
       targets.front().name == quality::name && quality::sample.selected;
     recorder.accepted(t, timing, track_end - t, detect_end - detect_start, raw_count, match_count, expected_lock);'''),
     ])
-    ippe = 'cv::solvePnP(object_points, armor.points, camera_matrix_, distort_coeffs_, rvec, tvec, false, cv::SOLVEPNP_IPPE);'
+    valid = 'armor.pose_valid = std::isfinite(armor.ypr_in_world[0]);'
     pose = edit(root / solver, [
         ('#include "PoseSolver.hpp"', '#include "PoseSolver.hpp"\n#include "src/Metrics.hpp"'),
-        (ippe + '\n\n    // 位置的两跳', 'const bool solved = ' + ippe + '\n\n    // 位置的两跳'),
-        ('if (is_balance) return;', '''quality::sample.selected = quality::expected(armor);
-    if (solved && quality::sample.selected)
-      quality::measure(armor, object_points, rvec, tvec, camera_matrix_, distort_coeffs_);
-    if (is_balance) return;'''),
+        (valid, valid + '''
+    quality::sample.selected = armor.pose_valid && quality::expected(armor);
+    if (quality::sample.selected)
+      quality::measure(armor, object_points, rvec, tvec, camera_matrix_, distort_coeffs_);'''),
     ])
     (overlay / solver).parent.mkdir(parents=True, exist_ok=True)
     with (overlay / solver).open('x') as dest:

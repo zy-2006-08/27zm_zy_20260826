@@ -18,11 +18,7 @@ namespace robot_debug
     data["t"] = elapsed;
 
     data["gimbal_yaw"] = gs.yaw;
-    data["gimbal_yaw_vel"] = gs.yaw_vel;
     data["gimbal_pitch"] = gs.pitch;
-    data["gimbal_pitch_vel"] = gs.pitch_vel;
-    data["q2yaw"] = gs.q2yaw;
-    data["q2pitch"] = gs.pitch;
 
     if (target.has_value())
     {
@@ -121,7 +117,7 @@ namespace robot_debug
     tools::draw_points(img, image_points, {0, 0, 255});
 
     if (target.last_id < 0 || static_cast<size_t>(target.last_id) >= armor_xyza_list.size()) return;
-    const auto & obs = armor_xyza_list[target.last_id];
+    const auto & estimate = armor_xyza_list[target.last_id];
     auto gp = tools::eulers(q, 2, 1, 0)[1] * 57.2958;  // 本帧使用的云台 pitch(度)
     // ★2026-10-05 平移诊断: EKF 中心位置/速度。状态 [x,vx,y,vy,z,vz,yaw,vyaw,r,dr,dz]
     //   v_lat = 垂直于视线的横向速度(左右平移, 影响 yaw 提前量); v_rad = 沿视线的径向速度(靠近/远离)
@@ -130,12 +126,12 @@ namespace robot_debug
     const double v_rad = ekx(1) * std::cos(los) + ekx(3) * std::sin(los);
     const double v_lat = -ekx(1) * std::sin(los) + ekx(3) * std::cos(los);
     tools::logger()->info(
-      "PROBE gp={:.2f} obs=({:.4f},{:.4f},{:.4f},a={:.2f}) aim=({:.4f},{:.4f},{:.4f},a={:.2f}) "
-      "d_obs_aim=({:.4f},{:.4f},{:.4f}) vyaw={:.3f} r={:.3f} last_id={} "
+      "PROBE gp={:.2f} ekf=({:.4f},{:.4f},{:.4f},a={:.2f}) aim=({:.4f},{:.4f},{:.4f},a={:.2f}) "
+      "d_ekf_aim=({:.4f},{:.4f},{:.4f}) vyaw={:.3f} r={:.3f} last_id={} "
       "cx={:.3f} cy={:.3f} vx={:.3f} vy={:.3f} v={:.3f} v_lat={:.3f} v_rad={:.3f}",
-      gp, obs(0), obs(1), obs(2), obs(3) * 57.2958,
+      gp, estimate(0), estimate(1), estimate(2), estimate(3) * 57.2958,
       aim_xyza(0), aim_xyza(1), aim_xyza(2), aim_xyza(3) * 57.2958,
-      aim_xyza(0) - obs(0), aim_xyza(1) - obs(1), aim_xyza(2) - obs(2),
+      aim_xyza(0) - estimate(0), aim_xyza(1) - estimate(1), aim_xyza(2) - estimate(2),
       ekx(7), ekx(8), target.last_id,
       ekx(0), ekx(2), ekx(1), ekx(3), std::hypot(ekx(1), ekx(3)), v_lat, v_rad);
   }

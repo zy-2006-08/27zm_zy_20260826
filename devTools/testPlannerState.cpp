@@ -1,9 +1,15 @@
 #include "vision/planning/AimPlanner.hpp"
+#include "vision/tracking/ArmorTracker.hpp"
 #include "src/FrameTiming.hpp"
 #include "tools/math_tools.hpp"
 
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
 using namespace auto_aim;
@@ -88,6 +94,73 @@ int main(int argc, char ** argv)
     sample(replaced, refresh(other, 40), 40);
     check(!(replaced.debug_fire_gate_ & 8), "a different track cannot inherit speed samples");
     return failures ? 1 : 0;
+  }
+  {
+    Solver solver(config);
+    char path[] = "planner-tracker-XXXXXX";
+    const int fd = mkstemp(path);
+    if (fd < 0) return 1;
+    close(fd);
+    struct Cleanup { const char * path; ~Cleanup() { unlink(path); } } cleanup{path};
+    auto tracker = [&](const char * overrides) {
+      std::ofstream file(path);
+      file.exceptions(std::ios::failbit | std::ios::badbit);
+      file << "enemy_color: blue\nmin_detect_count: 5\nmax_temp_lost_count: 11\n"
+              "outpost_max_temp_lost_count: 75\n" << overrides;
+      file.close();
+      return Tracker(path, &solver);
+    };
+    auto acquire = [&](Tracker & tr, Clock::time_point t) {
+      std::list<Armor> armors{observation(ArmorName::three)};
+      armors.front().color = Color::blue;
+      return tr.test_track(armors, t);
+    };
+    auto uses_noise = [](Target target, double q) {
+      const double before = target.ekf().P(1, 1);
+      target.predict(0.1);
+      return std::abs(target.ekf().P(1, 1) - before - 0.01 * q) < 1e-9;
+    };
+    auto a = tracker("ekf_trans_q: 200\n");
+    const auto original = acquire(a, start);
+    auto b = tracker("ekf_trans_q: 300\n");
+    const auto second = acquire(b, start);
+    auto defaults = tracker("");
+    const auto plain = acquire(defaults, start);
+    const auto rebuilt = acquire(a, start + 200ms);
+    check(!original.empty() && uses_noise(original.front(), 200), "existing A target retains its noise");
+    check(!second.empty() && uses_noise(second.front(), 300), "B target uses its own noise");
+    check(!plain.empty() && uses_noise(plain.front(), 100), "missing noise key uses default");
+    check(!original.empty() && !rebuilt.empty() && rebuilt.front().track_id() != original.front().track_id() &&
+          uses_noise(rebuilt.front(), 200), "rebuilt A target retains A noise");
+
+    auto tr = tracker("");
+    std::list<Armor> invalid{observation(ArmorName::three)};
+    auto & bad = invalid.front();
+    bad.color = Color::blue;
+    solver.solve(bad);
+    check(bad.pose_valid, "four finite corners produce a pose");
+    bad.points.pop_back();
+    check(tr.test_track(invalid, start).empty() && !bad.pose_valid && tr.state() == "lost",
+          "missing corner invalidates a reused pose and prevents track creation");
+    for (int i = 1; i <= 4; ++i) acquire(tr, start + i * 20ms);
+    const auto steady = acquire(tr, start + 100ms);
+    bad.points.push_back({std::numeric_limits<float>::quiet_NaN(), 21});
+    const auto gap = tr.test_track(invalid, start + 120ms);
+    check(!steady.empty() && !gap.empty() && !bad.pose_valid && tr.state() == "temp_lost" &&
+          gap.front().last_measurement() == start + 100ms, "invalid pose cannot refresh measurement time");
+    const auto recovered = acquire(tr, start + 140ms);
+    check(!steady.empty() && !recovered.empty() && tr.state() == "tracking" &&
+          recovered.front().track_id() == steady.front().track_id() &&
+          recovered.front().last_measurement() == start + 140ms, "valid pose resumes the same track");
+
+    auto rejected = [&](const char * values) {
+      std::ofstream(path) << "R_gimbal2imubody: " << values << '\n';
+      try { Solver invalid_solver(path); }
+      catch (const std::invalid_argument &) { return true; }
+      return false;
+    };
+    check(rejected("[1, 0]"), "reject truncated calibration before mapping");
+    check(rejected("[1,0,0,0,1,0,0,0,.nan]"), "reject non-finite calibration");
   }
   Planner p(config);
   const auto initial = sample(p, first, 0);

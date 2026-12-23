@@ -54,6 +54,10 @@ def pct(a: int, b: int) -> str:
     return f"{100 * a / b:.0f}%" if b else "-"
 
 
+def frame_ratio(hit: int, total: int) -> str:
+    return f"{hit}/{total} 帧（{pct(hit, total)}）" if total else "-"
+
+
 def num(x: float | None) -> str:
     return "-" if x is None else f"{x:.1f}"
 
@@ -69,9 +73,9 @@ def mean_and_peak(r: Report, total: Window, pick: Callable[[Window], Avg], unit:
 def overview(r: Report, total: Window) -> list[str]:
     """【整体】每项一行。"""
     run = r.duration() - r.main_start if r.main_start is not None else 0.0
-    det = pct(total.det_hit, total.det_total)
-    if total.det_total:
-        det += f"（最低的 2 秒只有 {r.det_min}%，低于 50% 的 2 秒有 {r.det_low} 次）"
+    filtered = frame_ratio(total.filtered_hit, total.filtered_total)
+    if total.filtered_total:
+        filtered += f"；最低 2 秒 {r.filtered_min}%，低于 50% 的 2 秒有 {r.filtered_low} 次"
     sent = writes = "-"
     if total.sent:
         sent = (f"尝试写 {total.sent} 帧，mode!=0 占 {pct(total.sent_on, total.sent)}；"
@@ -82,39 +86,40 @@ def overview(r: Report, total: Window) -> list[str]:
         if known < total.sent:
             writes += ("，" if known else "") + f"结果未知 {total.sent - known} 帧（旧日志或统计不全）"
         writes += "；是否超时、电控是否接收或采用均未知"
-    fire = f"视觉下令 {total.fires} 次，电控回传打出 {r.shots} 发"
-    if total.fires and not r.shots:
-        fire += "（电控没回传弹数，或者没装弹）"
+    fire = f"CMD 开火请求 {total.fires} 条，SHOT 板端弹数计数增加记录 {r.shots} 条（均非实际发数）"
     rows = [
-        ("帧率", f"平均 {total.frames / run:.0f} 帧/秒" if total.frames and run > 0 else "-"),
-        ("识别率", det),
+        ("处理帧率", f"平均 {total.frames / run:.0f} 帧/秒" if total.frames and run > 0 else "-"),
+        ("观测口径", "分母为进入检测的已对齐处理帧；非空比例不是准确率，旧日志只计筛后非空"),
+        ("检测非空", frame_ratio(total.det_hit, total.obs_total)),
+        ("筛后非空", filtered),
+        ("解算成功", frame_ratio(total.solved, total.obs_total)),
         ("角点精修", pct(r.refine_ok, r.refine_total) + (" 成功" if r.refine_total else "")),
         ("云台指令", sent),
         ("主机写入", writes),
-        ("模式切换", f"{r.mode_switches} 次"),
-        ("开火", fire),
-        ("相机卡顿", f"{total.lags} 次（两帧之间隔了 0.1 秒以上，跟踪会重来）"),
+        ("指令模式切换", f"{r.mode_switches} 条"),
+        ("开火记录", fire),
+        ("处理间隔过长", f"{total.lags} 次（相邻跟踪处理帧时间戳相差超过 0.1 秒）"),
         ("pitch 限幅", f"{r.pitch_clamps} 次（视觉要的角度超出机械行程时会被限幅）"),
-        ("目标距离", mean_and_peak(r, total, lambda w: w.dist, "米")),
-        ("敌方转速", mean_and_peak(r, total, lambda w: w.vyaw, "rad/s")),
-        ("敌方车速", mean_and_peak(r, total, lambda w: w.speed, "m/s")),
+        ("PnP 单板距离", mean_and_peak(r, total, lambda w: w.dist, "米")),
+        ("EKF 估计转速", mean_and_peak(r, total, lambda w: w.vyaw, "rad/s")),
+        ("EKF 估计车速", mean_and_peak(r, total, lambda w: w.speed, "m/s")),
     ]
-    return [f"  {pad(k, 11)}{v}" for k, v in rows]
+    return [f"  {pad(k, 14)}{v}" for k, v in rows]
 
 
 def hints(w: Window, span: float) -> str:
     """一段时间里值得注意的情况。"""
     out = []
-    if w.det_total and w.det_hit < 0.5 * w.det_total:
-        out.append("识别率低")
-    elif w.det_total and w.sent and w.sent_on < 0.2 * w.sent:
-        out.append("识别率高但控制请求少")
+    if w.filtered_total and w.filtered_hit < 0.5 * w.filtered_total:
+        out.append("筛后非空比例低")
+    elif w.filtered_total and w.sent and w.sent_on < 0.2 * w.sent:
+        out.append("筛后非空比例高但控制请求少")
     if w.short_writes or w.zero_bytes or w.exceptions:
         out.append("主机写入异常或不完整")
     if w.frames and w.frames < 40 * span:
-        out.append("帧率低")
+        out.append("处理帧率低")
     if w.lags:
-        out.append(f"相机卡顿 {w.lags} 次")
+        out.append(f"处理间隔过长 {w.lags} 次")
     return "、".join(out)
 
 
@@ -122,21 +127,24 @@ def timeline(r: Report) -> list[str]:
     """【按时间看】每段一行, 一眼看出哪一段出了问题。"""
     dur = int(r.duration()) + 1
     step = next((s for s in STEPS if dur / s <= 20), STEPS[-1])
-    cols = [("开始", 10), ("帧率", 6), ("识别率", 8), ("mode!=0", 8), ("开火", 6), ("距离m", 7), ("转速", 6), ("车速", 6)]
-    lines = [f"【按时间看】（每 {step} 秒一行；转速单位 rad/s，车速单位 m/s）",
+    cols = [("开始", 10), ("处理帧率", 10), ("检测非空", 10), ("筛后非空", 10), ("解算成功", 10),
+            ("mode!=0", 9), ("CMD请求", 9), ("PnP距离m", 10), ("EKF转速", 9), ("EKF车速", 9)]
+    lines = [f"【按时间看】（每 {step} 秒一行；PnP 单板距离，EKF 估计转速 rad/s、车速 m/s）",
              "  " + "".join(pad(name, n) for name, n in cols) + "提示"]
     assert r.first is not None
     for start in range(0, dur, step):
         w = Window()
         for s in range(start, min(start + step, dur)):
             w.merge(r.seconds.get(s, Window()))
-        if not (w.frames or w.det_total or w.sent):
+        if not (w.frames or w.filtered_total or w.sent or w.dist.n or w.vyaw.n or w.speed.n or w.fires or w.lags):
             continue
         span = min(step, dur - start)
         cells = [
             (r.first + timedelta(seconds=start)).strftime("%H:%M:%S"),
             f"{w.frames / span:.0f}" if w.frames else "-",
-            pct(w.det_hit, w.det_total),
+            pct(w.det_hit, w.obs_total),
+            pct(w.filtered_hit, w.filtered_total),
+            pct(w.solved, w.obs_total),
             pct(w.sent_on, w.sent),
             str(w.fires),
             num(w.dist.mean()),
@@ -144,14 +152,14 @@ def timeline(r: Report) -> list[str]:
             num(w.speed.mean()),
         ]
         lines.append("  " + "".join(pad(c, n) for c, (_, n) in zip(cells, cols)) + hints(w, span))
-    return lines if len(lines) > 2 else [*lines, "  （这份日志里没有处理过任何一帧）"]
+    return lines if len(lines) > 2 else [*lines, "  （没有可列入时间表的记录）"]
 
 
 def notes(r: Report) -> list[str]:
     """启动阶段的提示、运行中的警告、最后几行。"""
     out: list[str] = []
     if r.main_start is None:
-        out += ["", "!! 程序一帧都没处理就结束了，原因多半在下面的「最后 5 行」里。"]
+        out += ["", "未找到处理帧率记录，无法计算平均处理帧率。"]
     if r.startup:
         out += ["", "【启动阶段的提示】（处理第一帧之前）"] + [f"  {cut(s, 110)}" for s in r.startup[:12]]
         out += [f"  ……还有 {len(r.startup) - 12} 条"] if len(r.startup) > 12 else []

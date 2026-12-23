@@ -73,12 +73,8 @@ namespace io
 
   struct GimbalState
   {
-    float yaw;              // 云台 yaw，单位【度】（gimbal.cpp:310 已乘 57.3）
-    float yaw_vel;          // yaw 角速度。注意：下位机没发速度，本字段无人写入，恒为初值
-    float pitch;            // 云台 pitch，单位【度】（gimbal.cpp:311 已乘 57.3）
-    float pitch_vel;        // pitch 角速度。同上，无人写入
-    float q2yaw;            // 由四元数反算的 yaw。本仓库无写入点，只在 RobotMain.cpp:104 被读去画曲线
-    float q2pitch;          // 同上，无写入点。（:105 那行画的其实是 gs.pitch，不是 q2pitch）
+    float yaw;              // 由反馈四元数换算，单位度
+    float pitch;            // 由反馈四元数换算，单位度
     uint8_t mode;           // 直接取自收包的 mode 字段（gimbal.cpp:314）
     uint8_t enemy_color;    // !串口 color，即 CAN2 0x558 的 bit0。实机 track() 按 0 红、1 蓝过滤。
     float bullet_speed;     // 弹速，单位 m/s，弹道解算用

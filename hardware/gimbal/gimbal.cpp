@@ -23,6 +23,8 @@ namespace io
     this->gimbal_yaw2vision = tools::read<int>(yaml, "gimbal_y1");
     this->gimbal_pitch2vision = tools::read<int>(yaml, "gimbal_p2");
     this->gimbal_roll2vision = tools::read<int>(yaml, "gimbal_r3");
+    for (int axis : {gimbal_yaw2vision, gimbal_pitch2vision, gimbal_roll2vision})
+      if (axis == 0 || axis < -3 || axis > 3) throw std::invalid_argument("invalid gimbal axis mapping");
 
     try
     {
@@ -139,7 +141,7 @@ namespace io
         tools::logger()->info(
           "[Gimbal] mode {} -> {} ({})  yaw={:.2f}deg pitch={:.2f}deg  首字节={:02X} 末字节={:02X}", last_mode == 255 ? 0 : last_mode,
           sb_tx_data_.mode,
-          sb_tx_data_.mode == 0 ? "不控制:视觉没给出目标" : (sb_tx_data_.mode == 1 ? "控云台不开火" : "控云台并开火"),
+          sb_tx_data_.mode == 0 ? "请求停控" : (sb_tx_data_.mode == 1 ? "仅请求控制云台" : "请求控制云台并开火"),
           sb_tx_data_.yaw * 57.2958f, sb_tx_data_.pitch * 57.2958f, p[0], p[sizeof(sb_tx_data_) - 1]);
         last_mode = sb_tx_data_.mode;
       }

@@ -2,6 +2,8 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <cmath>
+#include <stdexcept>
 #include <vector>
 
 #include "tools/logger.hpp"
@@ -54,17 +56,25 @@ namespace auto_aim
     //   camera_matrix / distort_coeffs    <- 相机内参标定 calibration/calibrate_camera.cpp
     // 手改任何一个都会毁掉 PnP，而且症状是"距离一直不对"这种难查的偏差，不是崩溃。
     // 现在没相机没车，这几项属于"别碰"清单。
-    auto R_gimbal2imubody_data = yaml["R_gimbal2imubody"].as<std::vector<double>>();
-    auto R_camera2gimbal_data = yaml["R_camera2gimbal"].as<std::vector<double>>();
-    auto t_camera2gimbal_data = yaml["t_camera2gimbal"].as<std::vector<double>>();
+    // Eigen 从裸指针按固定长度读取，先校验尺寸，避免配置缺项时越界。
+    auto calibration = [&](const std::string & key, std::size_t size) {
+      auto data = yaml[key].as<std::vector<double>>();
+      if (data.size() != size) throw std::invalid_argument(key + ": invalid calibration size");
+      for (double v : data)
+        if (!std::isfinite(v)) throw std::invalid_argument(key + ": non-finite calibration");
+      return data;
+    };
+    auto R_gimbal2imubody_data = calibration("R_gimbal2imubody", 9);
+    auto R_camera2gimbal_data = calibration("R_camera2gimbal", 9);
+    auto t_camera2gimbal_data = calibration("t_camera2gimbal", 3);
     R_gimbal2imubody_ = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_gimbal2imubody_data.data());
     R_camera2gimbal_ = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_camera2gimbal_data.data());
     t_camera2gimbal_ = Eigen::Matrix<double, 3, 1>(t_camera2gimbal_data.data());
 
     // 相机内参：camera_matrix 是 3x3 的 fx/fy/cx/cy（焦距与光心，单位像素）；
     // distort_coeffs 是 5 个畸变系数（镜头把直线拍弯了，PnP 前要把畸变考虑进去）。
-    auto camera_matrix_data = yaml["camera_matrix"].as<std::vector<double>>();
-    auto distort_coeffs_data = yaml["distort_coeffs"].as<std::vector<double>>();
+    auto camera_matrix_data = calibration("camera_matrix", 9);
+    auto distort_coeffs_data = calibration("distort_coeffs", 5);
     Eigen::Matrix<double, 3, 3, Eigen::RowMajor> camera_matrix(camera_matrix_data.data());
     Eigen::Matrix<double, 1, 5> distort_coeffs(distort_coeffs_data.data());
     cv::eigen2cv(camera_matrix, camera_matrix_);
@@ -100,6 +110,11 @@ namespace auto_aim
   //solvePnP（获得姿态）
   void Solver::solve(Armor & armor) const
   {
+    armor.pose_valid = false;
+    if (armor.points.size() != 4) return;
+    for (const auto & p : armor.points)
+      if (!std::isfinite(p.x) || !std::isfinite(p.y)) return;
+
     // 大板小板物点尺寸不同，选错则整个距离都错（type 由 detector 的 get_type 判定）
     const auto & object_points = (armor.type == ArmorType::big) ? BIG_ARMOR_POINTS : SMALL_ARMOR_POINTS;
 
@@ -107,7 +122,8 @@ namespace auto_aim
     // SOLVEPNP_IPPE 是专给"4 个共面点"的解法，比通用迭代快且稳；
     // 代价是对这种长宽比的扁平靶，它给出的 yaw 有歧义 —— 所以后面还要 optimize_yaw 重求。
     cv::Vec3d rvec, tvec;
-    cv::solvePnP(object_points, armor.points, camera_matrix_, distort_coeffs_, rvec, tvec, false, cv::SOLVEPNP_IPPE);
+    if (!cv::solvePnP(object_points, armor.points, camera_matrix_, distort_coeffs_, rvec, tvec, false, cv::SOLVEPNP_IPPE) ||
+        !cv::checkRange(rvec) || !cv::checkRange(tvec) || tvec[2] <= 0) return;
 
     // 位置的两跳：camera -> gimbal（标定外参，含平移）-> world（云台姿态，只旋转）。
     // world 这一跳没有平移项，因为 world 的原点就定在云台上。
@@ -134,9 +150,11 @@ namespace auto_aim
 
     // 平衡不做yaw优化，因为pitch假设不成立
     auto is_balance = (armor.type == ArmorType::big) && (armor.name == ArmorName::three || armor.name == ArmorName::four || armor.name == ArmorName::five);
-    if (is_balance) return;
-
-    optimize_yaw(armor);
+    if (!armor.xyz_in_gimbal.allFinite() || !armor.xyz_in_world.allFinite() ||
+        !armor.ypr_in_gimbal.allFinite() || !armor.ypr_in_world.allFinite() || !armor.ypd_in_world.allFinite()) return;
+    armor.yaw_raw = armor.ypr_in_world[0];
+    if (!is_balance) optimize_yaw(armor);
+    armor.pose_valid = std::isfinite(armor.ypr_in_world[0]);
   }
 
   void Solver::omn_dig_yaw_solve(Armor & armor, Eigen::Vector3d R_camera2biggimbal_ypr, Eigen::Vector3d t_camera2biggimbal) const
@@ -303,7 +321,6 @@ namespace auto_aim
       }
     }
 
-    armor.yaw_raw = armor.ypr_in_world[0];
     armor.ypr_in_world[0] = best_yaw;
   }
 

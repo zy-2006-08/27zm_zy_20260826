@@ -73,7 +73,7 @@ int main(int argc, char ** argv)
     const auto targets = tracker.track(armors, t, TrackSample{track_state.enemy_color, track_state.mode});
     const auto track_time = Clock::now() - track_start;
     log << '\t' << boxes << '\t' << tracker.state();
-    if (!armors.empty()) {
+    if (!armors.empty() && armors.front().pose_valid) {
       const auto & p = armors.front().xyz_in_world;
       log << '\t' << p[0] << '\t' << p[1] << '\t' << p[2] << '\t' << (p - truth).norm() * 1000;
     } else log << "\t\t\t\t";

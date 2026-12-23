@@ -43,6 +43,12 @@ namespace auto_aim
     }
   }
 
+  // 跟随和判定取样时刻不同，只共用角差判据，不共享上一帧状态。
+  bool Planner::armor_yaw_changed(double current, double previous)
+  {
+    return std::abs(tools::limit_rad(current - previous)) > 30. / 57.3;
+  }
+
   // 只预测这份副本，不改跟踪线程的目标。没有目标时不输出控制指令。
   Plan Planner::plan(std::optional<Target> observation, double bullet_speed, double gimbal_yaw)
   {
@@ -84,14 +90,12 @@ namespace auto_aim
     target.predict(flight_time);
     correct_translation(target, flight_time);
 
-    double yaw0;
     Trajectory traj;
-    Eigen::Vector2d yaw_pitch;
+    AimResult aim;
     try
     {
-      yaw_pitch = aim_point(target, bullet_speed);
-      yaw0 = yaw_pitch(0);
-      traj = make_trajectory(target, yaw0, bullet_speed);
+      aim = aim_point(target, bullet_speed);
+      traj = make_trajectory(target, aim.yaw_pitch(0), bullet_speed);
     }
     catch (const std::exception & e)
     {
@@ -100,19 +104,20 @@ namespace auto_aim
       return {false};
     }
 
-    Plan plan = solve_mpc(traj, yaw0);
-    // 生成轨迹会反复选板。恢复本周期的调试点，并锁定本次判定使用的板号。
-    aim_point(target, bullet_speed);
-    fire_lock_armor_id_ = selected_spin_armor_;
-    follow_target(plan, target, yaw_pitch);
+    // 轨迹采样不覆盖本周期的结果。先求解，再按跟随规则和前哨站保护修正。
+    Plan plan = solve_mpc(traj, aim.yaw_pitch(0));
+    debug_xyza = aim.xyza;
+    follow_target(plan, target, aim);
     const bool outpost_ready = check_outpost(plan, target);
 
     // 只把判定时刻再往后推；距离表区间外仍按原斜率外推，结果不低于零。
     const double k = (min_dist - shoot_latency_near_dist_) / (shoot_latency_far_dist_ - shoot_latency_near_dist_);
     const double shoot_delay = std::max(0.0, shoot_latency_near_ + k * (shoot_latency_far_ - shoot_latency_near_));
     target.predict(fire_extra_delay_ + shoot_delay);
-    plan.fire = check_fire(target, gimbal_yaw / 57.3 - yaw_offset_,
-                           tools::limit_rad(plan.yaw - yaw_offset_), outpost_ready);
+    const auto decision = check_fire(target, aim.spin_armor_id, gimbal_yaw / 57.3 - yaw_offset_,
+                                     tools::limit_rad(plan.yaw - yaw_offset_), outpost_ready);
+    plan.target_yaw = decision.target_yaw + yaw_offset_;
+    plan.fire = decision.fire;
     if (restarting) plan.fire = false;
     if (spin_high_settle_time_ > 0.0 && spin_high_now &&
         tools::delta_time(spin_now_t, spin_high_since_) < spin_high_settle_time_)
@@ -129,8 +134,6 @@ namespace auto_aim
       if (tools::delta_time(spin_now_t, spin_vyaw_stable_since_) < spin_vyaw_settle_time_)
         plan.fire = false;
     }
-
-    plan.target_yaw = aim_target_yaw + yaw_offset_;
 
     return plan;
   }
@@ -169,7 +172,7 @@ namespace auto_aim
     else if (spin_select_high_ && spin_select_vyaw_ < spin_exit_high_) spin_select_high_ = false;
   }
 
-  bool Planner::is_high_spin(const Target & target)
+  bool Planner::is_high_spin(const Target & target) const
   {
     if (spin_select_tau_ <= 0.0 || !spin_select_init_)
       return std::abs(target.ekf_x()(7)) >= spin_enter_high_;

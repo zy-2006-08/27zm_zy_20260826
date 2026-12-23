@@ -135,6 +135,7 @@ const std::vector<std::tuple<Color, ArmorName, ArmorType>> armor_properties = {
     double confidence;  // 数字分类置信度。对应 yaml 的 min_confidence，低于它会被 check_name 滤掉
     bool duplicated;    // 与别的板共用了灯条的标记，由 detection/TraditionalDetector.cpp 的去重段设置后统一 remove_if
 
+    bool pose_valid = false;  // 仅本次解算成功后才能读取下面的位姿
     Eigen::Vector3d xyz_in_gimbal;  // 单位：m
     Eigen::Vector3d xyz_in_world;   // 单位：m
     Eigen::Vector3d ypr_in_gimbal;  // 单位：rad

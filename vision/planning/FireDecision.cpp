@@ -4,7 +4,8 @@
 
 namespace auto_aim
 {
-  bool Planner::check_fire(const Target & target, double gimbal_yaw, double command_yaw, bool outpost_ready)
+  Planner::FireDecision Planner::check_fire(const Target & target, int spin_armor_id, double gimbal_yaw,
+                                            double command_yaw, bool outpost_ready)
   {
     const auto armor_xyza = target.armor_xyza_list();
     Eigen::Vector4d target_armor_xyza;
@@ -27,12 +28,11 @@ namespace auto_aim
     const auto ekf_x = target.ekf_x();
     const bool high_spin = is_high_spin(target);
 
-    // ★2026-10-04 高速反陀螺: 开火判定锁定 aim_point() 选中的那块板(fire_lock_armor_id_), 不再按最近距离选。
+    // 高速时使用本周期选中的板号，不按判定时刻的距离重新选择。
     // 这里已加入出膛和固定延迟，不能重新按最近距离换板。
-    if (high_spin && fire_lock_armor_id_ >= 0 &&
-        fire_lock_armor_id_ < static_cast<int>(armor_xyza.size()))
+    if (high_spin && spin_armor_id >= 0 && spin_armor_id < static_cast<int>(armor_xyza.size()))
     {
-      selected_id = fire_lock_armor_id_;
+      selected_id = spin_armor_id;
       target_armor_xyza = armor_xyza[selected_id];
     }
     if (!high_spin && target.last_id >= 0 &&
@@ -51,7 +51,7 @@ namespace auto_aim
 
     double target_yaw = target_armor_xyza(3);
 
-    aim_target_yaw = atan2(target_armor_xyza(1), target_armor_xyza(0));  //+ 0.3/57.3;
+    const double target_azimuth = atan2(target_armor_xyza(1), target_armor_xyza(0));
     // feedback_yaw = gimbal_yaw;
 
     // ★2026-09-28 开火迟滞: 换板 / 丢目标一段时间后, 锁存状态作废, 重新走"进入窗口 + 确认"。
@@ -60,8 +60,7 @@ namespace auto_aim
     const auto measured = target.last_measurement();
     const bool fresh_measurement = measured > last_measurement_ && measured <= fire_now_t;
     if (fresh_measurement) last_measurement_ = measured;
-    const bool armor_switched =
-      std::abs(tools::limit_rad(target_yaw - fire_last_armor_yaw_)) > 30. / 57.3;
+    const bool armor_switched = armor_yaw_changed(target_yaw, fire_last_armor_yaw_);
     const bool target_lost = tools::delta_time(fire_now_t, fire_last_call_t_) > 0.1;
     if (target_lost || armor_switched)
     {
@@ -274,6 +273,6 @@ namespace auto_aim
       fire_spent_ = true;
     }
 
-    return fire_latched_;
+    return {fire_latched_, target_azimuth};
   }
 }

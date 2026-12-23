@@ -210,7 +210,7 @@ int main(int argc, char * argv[])
       // 限幅是否在生效。持续刷屏说明视觉要求的角度本身超出行程, 那是标定/pitch_offset
       // /目标高度解算的问题, 不是这段转换的问题。
       if (plan.control && (-plan.pitch < PITCH_MIN_RAD || -plan.pitch > PITCH_MAX_RAD))
-        tools::logger()->warn("[pitch] 越界被限幅: 请求 {:.2f} deg, 实发 {:.2f} deg", -plan.pitch * 57.2958f, tx_pitch * 57.2958f);
+        tools::logger()->warn("[pitch] 越界被限幅: 请求 {:.2f} deg, 限幅后 {:.2f} deg", -plan.pitch * 57.2958f, tx_pitch * 57.2958f);
 
       // 有效结果从复查到同步写返回都与换轨/失效互斥。无控制包不占发布锁。
       const auto send = [&] {
@@ -318,6 +318,8 @@ int main(int argc, char * argv[])
   std::chrono::steady_clock::time_point last_t;
 
   auto last_timing_log = frame_timing::Clock::now();
+  auto last_observation_log = last_timing_log;
+  int processed = 0, detected = 0, filtered = 0, solved = 0;
   frame_timing::Time previous_observation{};
   int dropped = 0;
   while (!exiter.exit())
@@ -380,6 +382,8 @@ int main(int argc, char * argv[])
     //   模型选择见 vision/detection/YoloSelector.cpp，OPENVINO_MAKE 在 vision/CMakeLists.txt 定义。
     //
     auto armors = yolo.detect(img);            //识别装甲板。返回 std::list<Armor> —— 这一帧找到的所有装甲板的链表。
+    ++processed;
+    if (!armors.empty()) ++detected;  // track 会原地筛选和排序。
 
     const auto track_state = gimbal.state();
     auto targets = tracker.track(armors, t, auto_aim::TrackSample{track_state.enemy_color, track_state.mode});
@@ -395,54 +399,31 @@ int main(int argc, char * argv[])
       last_timing_log = tracked;
     }
 
-    // ===== RAWPROBE (临时诊断, 可整段删除) =====
-    // ★上一版把这段放在 detector.detect() 之前, 那时 solve() 还没跑,
-    //   xyz_in_world / ypr_in_world 全是 0 —— 数据无效。必须放在 track() 之后。
-    //
-    // 打的是【tracker 之前】的原始识别结果, 每块板一行:
-    //   n      = 本帧识别到的板数（关键指标: 应该经常 >=1, 转到某些角度能同时看到 2 块）
-    //   d      = PnP 原始距离(m)
-    //   xyz    = 世界坐标
-    //   yaw    = optimize_yaw 之后的板面朝向(度)
-    //   yawraw = PnP 原始 yaw(度), 与 yaw 差得多说明暴力搜索改动大
-    //   name   = 数字分类结果(ArmorName 枚举下标), type = 大小板(0=small,1=big)
-    //   conf   = 数字分类置信度, 对应 yaml 的 min_confidence
-    //   cx,cy  = 图像内归一化中心
+    if (!armors.empty()) ++filtered;
+    int pose_index = 0;
+    for (const auto & a : armors)
     {
-      int n = static_cast<int>(armors.size());
-      int i = 0;
-      for (const auto & a : armors)
+      if (a.pose_valid)
       {
+        ++solved;
         tools::logger()->info(
-          "RAWPROBE n={} i={} d={:.4f} xyz=({:.4f},{:.4f},{:.4f}) yaw={:.2f} yawraw={:.2f} "
+          "POSEPROBE i={} d={:.4f} xyz=({:.4f},{:.4f},{:.4f}) yaw={:.2f} yawraw={:.2f} "
           "name={} type={} conf={:.3f} cx={:.3f} cy={:.3f}",
-          n, i, a.xyz_in_world.norm(), a.xyz_in_world[0], a.xyz_in_world[1], a.xyz_in_world[2],
+          pose_index, a.xyz_in_world.norm(), a.xyz_in_world[0], a.xyz_in_world[1], a.xyz_in_world[2],
           a.ypr_in_world[0] * 57.2958, a.yaw_raw * 57.2958,
           static_cast<int>(a.name), static_cast<int>(a.type), a.confidence,
           a.center_norm.x, a.center_norm.y);
-        i++;
+        break;
       }
-      if (n == 0) tools::logger()->info("RAWPROBE n=0");
-      // 识别率统计: 每 2 秒报一次。识别率过低时 tracker 会,因超过
-      // max_temp_lost_count 反复销毁重建(表现为 vyaw=0.000 / r=0.200 反复出现),
-      // 那时 EKF 永远收敛不了, 上层所有瞄准逻辑都无意义。
-      static int cnt_total = 0, cnt_hit = 0, cnt_multi = 0;
-      static auto last_report = std::chrono::steady_clock::now();
-      cnt_total++;
-      if (n >= 1) cnt_hit++;
-      if (n >= 2) cnt_multi++;
-      auto now2 = std::chrono::steady_clock::now();
-      if (now2 - last_report > std::chrono::seconds(2))
-      {
-        last_report = now2;
-        tools::logger()->warn(
-          "[识别率] 近2秒 {} 帧, 有目标 {} 帧 ({:.0f}%), 同时>=2块 {} 帧 ({:.0f}%)",
-          cnt_total, cnt_hit, cnt_total ? 100.0 * cnt_hit / cnt_total : 0.0,
-          cnt_multi, cnt_total ? 100.0 * cnt_multi / cnt_total : 0.0);
-        cnt_total = cnt_hit = cnt_multi = 0;
-      }
+      ++pose_index;
     }
-    // ===== /RAWPROBE =====  //跟踪 + EKF 更新。输入这一帧的装甲板列表和时间戳，输出 std::list<Target> —— 当前正在跟踪的车。q
+    if (tracked - last_observation_log >= 2s)
+    {
+      tools::logger()->info("[观测] 近2秒 {} 帧, 检测非空 {} 帧, 筛后非空 {} 帧, 解算成功 {} 帧",
+                            processed, detected, filtered, solved);
+      processed = detected = filtered = solved = 0;
+      last_observation_log = tracked;
+    }
     // recor.record(img, q, t);
 
     auto now = std::chrono::steady_clock::now();

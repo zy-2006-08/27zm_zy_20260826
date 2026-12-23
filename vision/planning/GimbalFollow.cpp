@@ -4,13 +4,13 @@
 
 namespace auto_aim
 {
-  void Planner::follow_target(Plan & plan, const Target & target, const Eigen::Vector2d & yaw_pitch)
+  void Planner::follow_target(Plan & plan, const Target & target, const AimResult & aim)
   {
     // 高速时直接取本次瞄准角，避免 MPC 在高度跳变时产生前馈脉冲。
     const bool high_spin_plan = is_high_spin(target);
     if (high_spin_plan)
     {
-      plan.yaw = yaw_pitch(0);
+      plan.yaw = aim.yaw_pitch(0);
       plan.yaw_vel = 0;
       plan.yaw_acc = 0;
       // ★2026-10-08 高速反陀螺 + 平移: yaw 速度前馈 = 车中心方位角速度(yaml high_spin_center_vel_ff, 缺省关)。
@@ -34,7 +34,7 @@ namespace auto_aim
           plan.yaw_vel = w;
         }
       }
-      plan.pitch = yaw_pitch(1);
+      plan.pitch = aim.yaw_pitch(1);
       plan.pitch_vel = 0;
       plan.pitch_acc = 0;
     }
@@ -139,7 +139,7 @@ namespace auto_aim
         //   追赶期间每周期最多走"原始瞄准角本周期的变化 + step_limit", 既跟住平移又慢慢追平, 差值不累加。
         //   没换板: 指令 = 原始瞄准角, 不限幅, 前馈不动。
         const double raw_yaw = plan.yaw;
-        const double aim_armor_yaw = debug_xyza(3);  // 上面 aim_point(target_now) 刚写入, 本周期瞄准的板朝向
+        const double aim_armor_yaw = aim.xyza(3);
         if (!yaw_switch_state_init_)
         {
           last_raw_yaw_ = raw_yaw;
@@ -152,7 +152,7 @@ namespace auto_aim
           yaw_switch_state_init_ = true;
         }
         const bool sig_id = target.last_id != last_target_id_;
-        const bool sig_aim = std::abs(tools::limit_rad(aim_armor_yaw - last_aim_armor_yaw_)) > 30. / 57.3;
+        const bool sig_aim = armor_yaw_changed(aim_armor_yaw, last_aim_armor_yaw_);
         const bool sig_rebuild = target.update_count_ < last_update_count_;
         const bool sig_now = sig_id || sig_aim || sig_rebuild;
         const double raw_delta = tools::limit_rad(raw_yaw - last_raw_yaw_);
@@ -203,9 +203,10 @@ namespace auto_aim
     if (target.ekf_x()(5) <= 0.09 && target.update_count_ >= 500) return true;
 
     const auto fallback = outpost_aim(target, 100000);
-    plan.yaw = fallback(0);
+    debug_xyza = fallback.xyza;
+    plan.yaw = fallback.yaw_pitch(0);
     plan.yaw_vel = plan.yaw_acc = 0;
-    plan.pitch = fallback(1);
+    plan.pitch = fallback.yaw_pitch(1);
     plan.pitch_vel = plan.pitch_acc = 0;
     return false;
   }

@@ -13,8 +13,6 @@ constexpr double TOWER_ARMOR_XTB = 0.05;  // 前哨装甲小跳变阈值(m)
 
 namespace auto_aim
 {
-  Target::GapVyawConfig Target::gap_vyaw_cfg;
-
   Target::Target(const Armor & armor, std::chrono::steady_clock::time_point t, double radius, int armor_num, Eigen::VectorXd P0_dig)
   : name(armor.name),
     armor_type(armor.type),

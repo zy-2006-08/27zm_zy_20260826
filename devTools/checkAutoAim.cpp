@@ -55,7 +55,6 @@ namespace
   const Field planner[] = {
     {"yaw_offset", Number, "°", "车"}, {"pitch_offset", Number, "°", "车"},
     {"yaw_slew_rate_deg_s", Number, "°/s", "车/角度变化率"},
-    {"yaw_feedforward_limit_deg_s", Number, "°/s", "车/前馈保护", "60"},
     {"fire_cmd_gimbal_tol_deg", Number, "°", "车/跟随保护", "0"},
     {"max_yaw_acc", Number, "rad/s²", "车/规划限幅"}, {"max_pitch_acc", Number, "rad/s²", "车/规划限幅"},
     {"spin_select_tau", Number, "s", "策", "0"},
@@ -73,9 +72,10 @@ namespace
     {"mpc_Q", V2, "权重", "策"}, {"mpc_R", V1, "权重", "策"},
     {"decision_delay_intercept", Number, "s", "补/判定"}, {"decision_delay_slope", Number, "s/m", "补/判定"},
     {"decision_delay_floor", Number, "s", "补/判定"}, {"high_spin_left_shift", Number, "m", "补/窗口", "0"},
-    {"high_spin_left_shift_min_speed", Number, "m/s", "补/窗口", "0.5"},
   };
   const Field optional[] = {
+    {"yaw_feedforward_limit_deg_s", Number, "°/s", "车/前馈保护", "60"},
+    {"high_spin_left_shift_min_speed", Number, "m/s", "补/窗口", "0.5"},
     {"low_speed_yaw_spin_vyaw", Number, "rad/s", "策/平移判据", "0.6"},
     {"high_spin_window_vyaw_slow", Number, "rad/s", "策/窗口", "3"},
     {"trans_fire_speed", Number, "m/s", "策/判定分支", "0.3"},

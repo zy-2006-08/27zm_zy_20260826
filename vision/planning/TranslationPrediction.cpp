@@ -7,22 +7,18 @@ namespace auto_aim
   void Planner::correct_translation(Target & target, double flight_time,
                                     const MotionState & state)
   {
-    // 平移时 EKF 匀速模型跟不上加减速: 用同一块板最近观测的二阶拟合速度/加速度算修正量,
-    // 限幅后加到车中心位置和速度; 在转 / 断更 / 换板本轮只算不写。
+    // 仅平移时拟合；断更或换板后的第一次拟合只算不写。
     debug_obs_fit_raw_.setZero();
     debug_obs_fit_applied_.setZero();
     if (!obs_fit_enable_) return;
 
-    const auto xf = target.ekf_x();
-    const Eigen::Vector2d ekf_vel(xf[1], xf[3]);
     const auto & oh = target.obs_hist;
-    const auto al = target.armor_xyza_list();
-    const int id = (target.last_id >= 0 && target.last_id < static_cast<int>(al.size())) ? target.last_id : -1;
+    const int id = target.last_armor_id();
 
     const auto now_f = now();
     const double dtf = tools::delta_time(now_f, obs_fit_last_t_);
     obs_fit_last_t_ = now_f;
-    const bool hold = state.spinning || dtf > 0.2 || oh.size() < 2 || id != obs_fit_last_id_;
+    const bool hold = dtf > 0.2 || id != obs_fit_last_id_;
     obs_fit_last_id_ = id;
 
     if (!(state.translating && id >= 0 && oh.size() >= 6)) return;
@@ -47,6 +43,8 @@ namespace auto_aim
     }
     const Eigen::MatrixXd c = A.colPivHouseholderQr().solve(b);
     debug_obs_fit_solved_ = true;
+    const auto & xf = target.ekf_x();
+    const Eigen::Vector2d ekf_vel(xf[1], xf[3]);
     const double d_now = tools::delta_time(target.last_obs_t(), t_last);  // 从最后一帧观测到现在
     const Eigen::Vector2d acc = 2.0 * c.row(2).transpose();
     const Eigen::Vector2d v_now = c.row(1).transpose() + acc * d_now;

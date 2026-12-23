@@ -245,6 +245,7 @@ int main(int argc, char ** argv)
     check(rejected_setting("yaw_slew_rate_deg_s", "0") && rejected_setting("yaw_slew_rate_deg_s", ".nan"),
           "reject invalid yaw slew rate");
     check(rejected_setting("yaw_feedforward_limit_deg_s", "-1"), "reject negative feedforward limit");
+    check(rejected_setting("high_spin_left_shift_min_speed", "invalid"), "reject malformed optional shift threshold");
     check(rejected_setting("obs_fit_enable", "invalid"), "reject malformed optional flag");
     check(rejected_setting("trans_accel_gain", "1.0"), "reject retired acceleration path");
     check(rejected_setting("high_speed_delay_time", "0.03"), "reject retired speed delay");
@@ -337,6 +338,12 @@ int main(int argc, char ** argv)
           fit.debug_obs_fit_applied_.isZero(), "first fit on another plate is not applied");
     check(!sample(fit, std::nullopt, 250).control && !fit.debug_obs_fit_solved_ &&
           !fit.debug_obs_fit_raw_ok_ && !fit.debug_obs_fit_used_, "missing target clears all fit flags");
+    auto invalid_id = valid;
+    invalid_id.last_id = -2;
+    check(invalid_id.last_armor_id() == -1, "negative plate index is invalid");
+    invalid_id.last_id = static_cast<int>(valid.armor_xyza_list().size());
+    check(invalid_id.last_armor_id() == -1 && sample(fit, invalid_id, 260).control && !fit.debug_obs_fit_solved_,
+          "out-of-range plate skips fit even with a full history");
   }
   Planner p(config);
   const auto initial = sample(p, first, 0);

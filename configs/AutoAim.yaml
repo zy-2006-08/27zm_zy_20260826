@@ -78,14 +78,14 @@ min_detect_count: 5  # 连续检测确认帧数
 max_temp_lost_count: 11  # 普通目标允许暂时丢失的帧数
 outpost_max_temp_lost_count: 75  # 前哨站允许暂时丢失的帧数
 
-# 五、车端相关（车7项）
+# 五、车端相关（明填 6 项，另核对 1 项默认限幅）
 # 瞄准修正｜固定偏差先核对标定。角度用度，距离用米。
 yaw_offset: -0.45  # 水平角修正
 pitch_offset: 1.2  # 俯仰角修正
 
 # 水平限制｜按实际经过时间计算。10 由旧步长 0.05° / 主循环名义等待 5 ms 换算，非实测。
 yaw_slew_rate_deg_s: 10  # 连续水平角指令变化率上限（°/s）
-yaw_feedforward_limit_deg_s: 60  # 水平速度前馈上限（°/s），0 不限
+# yaw_feedforward_limit_deg_s 沿用默认 60°/s，前馈限幅仍生效。
 
 # 跟随误差门限｜与第六节 fire_trans_aim_tol_deg 共同判断。
 fire_cmd_gimbal_tol_deg: 2.0  # 云台与指令的角差上限（°）
@@ -130,7 +130,7 @@ obs_fit_enable: true
 mpc_Q: [9e6, 0]
 mpc_R: [1]
 
-# 七、旧车经验补偿（补5项）｜不是实测硬件常数，换车不要照搬。
+# 七、旧车经验补偿（明填 4 项，另有 1 项默认门限）｜不是实测硬件常数，换车不要照搬。
 # 判定附加时间 = max(下限, 截距 + 斜率 × 水平距离)，不参与相机对时。
 decision_delay_intercept: 0.095  # s
 decision_delay_slope: -0.005  # s/m
@@ -138,7 +138,7 @@ decision_delay_floor: 0.030  # s
 
 # 高速单向窗口偏移
 high_spin_left_shift: 0.015  # 目标左移时的窗口偏移（m），正值向右，0 关闭
-high_spin_left_shift_min_speed: 0.5  # 触发偏移的最低左向横移速度（m/s）
+# high_spin_left_shift_min_speed 沿用默认 0.5 m/s，单向补偿仍生效。
 
 # 附录：历史标定留档（不生效）｜不可与现用标定混用，支架变动后必须重新标定。
 # 6mm camera

@@ -57,6 +57,7 @@ namespace auto_aim
 
     const Eigen::VectorXd & ekf_x() const { return ekf_.x; }
     const tools::ExtendedKalmanFilter & ekf() const;
+    int last_armor_id() const { return last_id >= 0 && last_id < armor_num_ ? last_id : -1; }
     std::vector<Eigen::Vector4d> armor_xyza_list() const;
 
     Eigen::Vector3d h_armor_xyz(const Eigen::VectorXd & x, int id) const;

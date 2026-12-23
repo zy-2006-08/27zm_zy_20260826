@@ -104,7 +104,7 @@ namespace auto_aim
 
   Planner::MotionState Planner::update_motion(const Target & target)
   {
-    const auto x = target.ekf_x();
+    const auto & x = target.ekf_x();
     const double speed = std::hypot(x[1], x[3]);
     const double v = std::abs(x[7]);
     const auto spin_now_t = now();
@@ -139,6 +139,6 @@ namespace auto_aim
     }
 
     const bool spinning = spin_high_now || v >= low_speed_yaw_spin_vyaw_;
-    return {speed, spin_high_now, spinning, !spinning && speed >= trans_fire_speed_, entering_high || speed_unsettled};
+    return {speed, spin_high_now, !spinning && speed >= trans_fire_speed_, entering_high || speed_unsettled};
   }
 }

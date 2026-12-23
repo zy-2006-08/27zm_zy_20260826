@@ -79,7 +79,7 @@ namespace auto_aim
     struct MotionState
     {
       double center_speed;  // 修正前的平移速度，m/s
-      bool high_spin, spinning, translating, unsettled;
+      bool high_spin, translating, unsettled;
     };
     MotionState update_motion(const Target & target);
     void correct_translation(Target & target, double flight_time, const MotionState & state);

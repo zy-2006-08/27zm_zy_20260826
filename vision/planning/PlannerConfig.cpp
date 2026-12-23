@@ -38,8 +38,7 @@ namespace auto_aim
     vehicle_.yaw_offset = tools::read<double>(yaml, "yaw_offset") / 57.3;
     vehicle_.pitch_offset = tools::read<double>(yaml, "pitch_offset") / 57.3;
     vehicle_.yaw_slew_rate = tools::read<double>(yaml, "yaw_slew_rate_deg_s") / 57.3;
-    if (yaml["yaw_feedforward_limit_deg_s"])
-      vehicle_.yaw_vel_limit = yaml["yaw_feedforward_limit_deg_s"].as<double>() / 57.3;
+    if (const auto limit = yaml["yaw_feedforward_limit_deg_s"]) vehicle_.yaw_vel_limit = limit.as<double>() / 57.3;
     if (!std::isfinite(vehicle_.yaw_slew_rate) || vehicle_.yaw_slew_rate <= 0 ||
         !std::isfinite(vehicle_.yaw_vel_limit) || vehicle_.yaw_vel_limit < 0)
       throw std::invalid_argument("AutoAim: invalid yaw rate limits");
@@ -87,9 +86,9 @@ namespace auto_aim
     read_optional(yaml["fire_brake_hold"], fire_brake_hold_);
     read_optional(yaml["fire_decel_ratio"], fire_decel_ratio_);
     read_optional(yaml["fire_decel_window"], fire_decel_window_);
-    if (yaml["fire_cmd_gimbal_tol_deg"]) vehicle_.cmd_gimbal_tol = yaml["fire_cmd_gimbal_tol_deg"].as<double>() / 57.3;
-    if (yaml["fire_trans_aim_tol_deg"]) fire_trans_aim_tol_ = yaml["fire_trans_aim_tol_deg"].as<double>() / 57.3;
-    if (yaml["fire_trans_hold_scale"]) fire_trans_hold_scale_ = std::max(1.0, yaml["fire_trans_hold_scale"].as<double>());
+    if (const auto tol = yaml["fire_cmd_gimbal_tol_deg"]) vehicle_.cmd_gimbal_tol = tol.as<double>() / 57.3;
+    if (const auto tol = yaml["fire_trans_aim_tol_deg"]) fire_trans_aim_tol_ = tol.as<double>() / 57.3;
+    if (const auto scale = yaml["fire_trans_hold_scale"]) fire_trans_hold_scale_ = std::max(1.0, scale.as<double>());
 
     read_optional(yaml["obs_fit_enable"], obs_fit_enable_);
     read_optional(yaml["obs_fit_window"], obs_fit_window_);

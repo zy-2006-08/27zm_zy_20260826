@@ -7,8 +7,7 @@ namespace auto_aim
   void Planner::follow_target(Plan & plan, const Target & target, const AimResult & aim)
   {
     // 高速时直接取本次瞄准角，避免 MPC 在高度跳变时产生前馈脉冲。
-    const bool high_spin_plan = is_high_spin(target);
-    if (high_spin_plan)
+    if (is_high_spin(target))
     {
       plan.yaw = aim.yaw_pitch(0);
       plan.yaw_vel = 0;
@@ -37,10 +36,10 @@ namespace auto_aim
       plan.pitch = aim.yaw_pitch(1);
       plan.pitch_vel = 0;
       plan.pitch_acc = 0;
+      yaw_command_initialized_ = false;
+      yaw_switch_state_init_ = false;
     }
-
-    // 低速换板时限制单次指令跳变，失去目标超过 0.2s 后重新初始化。
-    if (!high_spin_plan)
+    else
     {
       const auto now_t = now();
       // 超过 0.2s 没调用(丢目标/没控制)就重新初始化, 直接用当前指令, 不做限幅。
@@ -188,11 +187,6 @@ namespace auto_aim
       }
       last_yaw_command_ = plan.yaw;
       last_yaw_command_t_ = now_t;
-    }
-    else
-    {
-      yaw_command_initialized_ = false;
-      yaw_switch_state_init_ = false;
     }
   }
 

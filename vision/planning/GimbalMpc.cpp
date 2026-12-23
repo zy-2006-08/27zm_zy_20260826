@@ -1,56 +1,9 @@
 #include "AimPlanner.hpp"
 
 #include "tools/math_tools.hpp"
-#include "tools/yaml.hpp"
 
 namespace auto_aim
 {
-  void Planner::setup_yaw_solver(const std::string & config_path)
-  {
-    auto yaml = tools::load(config_path);
-    auto max_yaw_acc = tools::read<double>(yaml, "max_yaw_acc");
-    auto Q_yaw = tools::read<std::vector<double>>(yaml, "Q_yaw");
-    auto R_yaw = tools::read<std::vector<double>>(yaml, "R_yaw");
-
-    Eigen::MatrixXd A{{1, DT}, {0, 1}};
-    Eigen::MatrixXd B{{0}, {DT}};
-    Eigen::VectorXd f{{0, 0}};
-    Eigen::Matrix<double, 2, 1> Q(Q_yaw.data());
-    Eigen::Matrix<double, 1, 1> R(R_yaw.data());
-    tiny_setup(&yaw_solver_, A, B, f, Q.asDiagonal(), R.asDiagonal(), 1.0, 2, 1, HORIZON, 0);
-
-    Eigen::MatrixXd x_min = Eigen::MatrixXd::Constant(2, HORIZON, -1e17);
-    Eigen::MatrixXd x_max = Eigen::MatrixXd::Constant(2, HORIZON, 1e17);
-    Eigen::MatrixXd u_min = Eigen::MatrixXd::Constant(1, HORIZON - 1, -max_yaw_acc);
-    Eigen::MatrixXd u_max = Eigen::MatrixXd::Constant(1, HORIZON - 1, max_yaw_acc);
-    tiny_set_bound_constraints(yaw_solver_, x_min, x_max, u_min, u_max);
-
-    yaw_solver_->settings->max_iter = 10;
-  }
-
-  void Planner::setup_pitch_solver(const std::string & config_path)
-  {
-    auto yaml = tools::load(config_path);
-    auto max_pitch_acc = tools::read<double>(yaml, "max_pitch_acc");
-    auto Q_pitch = tools::read<std::vector<double>>(yaml, "Q_pitch");
-    auto R_pitch = tools::read<std::vector<double>>(yaml, "R_pitch");
-
-    Eigen::MatrixXd A{{1, DT}, {0, 1}};
-    Eigen::MatrixXd B{{0}, {DT}};
-    Eigen::VectorXd f{{0, 0}};
-    Eigen::Matrix<double, 2, 1> Q(Q_pitch.data());
-    Eigen::Matrix<double, 1, 1> R(R_pitch.data());
-    tiny_setup(&pitch_solver_, A, B, f, Q.asDiagonal(), R.asDiagonal(), 1.0, 2, 1, HORIZON, 0);
-
-    Eigen::MatrixXd x_min = Eigen::MatrixXd::Constant(2, HORIZON, -1e17);
-    Eigen::MatrixXd x_max = Eigen::MatrixXd::Constant(2, HORIZON, 1e17);
-    Eigen::MatrixXd u_min = Eigen::MatrixXd::Constant(1, HORIZON - 1, -max_pitch_acc);
-    Eigen::MatrixXd u_max = Eigen::MatrixXd::Constant(1, HORIZON - 1, max_pitch_acc);
-    tiny_set_bound_constraints(pitch_solver_, x_min, x_max, u_min, u_max);
-
-    pitch_solver_->settings->max_iter = 10;
-  }
-
   Trajectory Planner::make_trajectory(Target target, double yaw0, double bullet_speed) const
   {
     Trajectory traj;
@@ -80,19 +33,13 @@ namespace auto_aim
 
   Plan Planner::solve_mpc(const Trajectory & traj, double yaw0)
   {
-    Eigen::VectorXd x0(2);
-    x0 << traj(0, 0), traj(1, 0);
-    tiny_set_x0(yaw_solver_, x0);
-
-    yaw_solver_->work->Xref = traj.block(0, 0, 2, HORIZON);
-    tiny_solve(yaw_solver_);
-
-    // 4. Solve pitch
-    x0 << traj(2, 0), traj(3, 0);
-    tiny_set_x0(pitch_solver_, x0);
-
-    pitch_solver_->work->Xref = traj.block(2, 0, 2, HORIZON);
-    tiny_solve(pitch_solver_);
+    auto solve_axis = [&](TinySolver * solver, int row) {
+      tiny_set_x0(solver, traj.block<2, 1>(row, 0));
+      solver->work->Xref = traj.block(row, 0, 2, HORIZON);
+      tiny_solve(solver);
+    };
+    solve_axis(yaw_solver_, 0);
+    solve_axis(pitch_solver_, 2);
 
     Plan plan{};
     plan.control = true;

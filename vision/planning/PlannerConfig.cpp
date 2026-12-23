@@ -2,8 +2,26 @@
 
 #include "tools/yaml.hpp"
 
+#include <array>
+
 namespace auto_aim
 {
+  static TinySolver * make_solver(double max_acc, const std::array<double, 2> & q, const std::array<double, 1> & r)
+  {
+    Eigen::MatrixXd A{{1, DT}, {0, 1}};
+    Eigen::MatrixXd B{{0}, {DT}};
+    Eigen::VectorXd f{{0, 0}};
+    Eigen::Vector2d Q(q.data());
+    Eigen::Matrix<double, 1, 1> R(r.data());
+    TinySolver * solver = nullptr;
+    tiny_setup(&solver, A, B, f, Q.asDiagonal(), R.asDiagonal(), 1.0, 2, 1, HORIZON, 0);
+    const auto x_max = Eigen::MatrixXd::Constant(2, HORIZON, 1e17);
+    const auto u_max = Eigen::MatrixXd::Constant(1, HORIZON - 1, max_acc);
+    tiny_set_bound_constraints(solver, -x_max, x_max, -u_max, u_max);
+    solver->settings->max_iter = 10;
+    return solver;
+  }
+
   Planner::Planner(const std::string & config_path)
   {
     auto yaml = tools::load(config_path);
@@ -123,7 +141,13 @@ namespace auto_aim
 
     tools::logger()->warn("[Planner] 调车配置，附加延迟 {:.1f}ms；规划器不提供硬件禁发保护", fire_extra_delay_ * 1e3);
 
-    setup_yaw_solver(config_path);
-    setup_pitch_solver(config_path);
+    const auto max_yaw_acc = tools::read<double>(yaml, "max_yaw_acc");
+    const auto q_yaw = tools::read<std::array<double, 2>>(yaml, "Q_yaw");
+    const auto r_yaw = tools::read<std::array<double, 1>>(yaml, "R_yaw");
+    const auto max_pitch_acc = tools::read<double>(yaml, "max_pitch_acc");
+    const auto q_pitch = tools::read<std::array<double, 2>>(yaml, "Q_pitch");
+    const auto r_pitch = tools::read<std::array<double, 1>>(yaml, "R_pitch");
+    yaw_solver_ = make_solver(max_yaw_acc, q_yaw, r_yaw);
+    pitch_solver_ = make_solver(max_pitch_acc, q_pitch, r_pitch);
   }
 }

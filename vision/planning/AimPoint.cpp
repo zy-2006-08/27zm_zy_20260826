@@ -3,50 +3,47 @@
 #include "tools/math_tools.hpp"
 #include "tools/trajectory.hpp"
 
+#include <algorithm>
+#include <array>
+
 namespace auto_aim
 {
-  Planner::AimResult Planner::aim_point(const Target & target, double bullet_speed) const
+  const Eigen::Vector4d & Planner::nearest_armor(const std::vector<Eigen::Vector4d> & armors)
   {
-    Eigen::Vector3d xyz;
-    double yaw;
-    auto min_dist = 1e10;
-
-    Eigen::VectorXd ekf_x = target.ekf_x();
-    // 如果delta_angle为0，则该装甲板中心和整车中心的连线在世界坐标系的xy平面过原点
-    std::vector<Eigen::Vector4d> armor_xyza_list = target.armor_xyza_list();
-
-    auto armor_num = armor_xyza_list.size();
-    // 整车旋转中心的球坐标yaw
-    auto center_yaw = std::atan2(ekf_x[2], ekf_x[0]);
-
-    for (const auto & xyza : armor_xyza_list)
+    size_t nearest = 0;
+    double min_dist = armors.at(0).head<2>().norm();
+    for (size_t i = 1; i < armors.size(); ++i)
     {
-      auto dist = xyza.head<2>().norm();
+      const double dist = armors[i].head<2>().norm();
       if (dist < min_dist)
       {
         min_dist = dist;
-        xyz = xyza.head<3>();
-        yaw = xyza[3];
+        nearest = i;
       }
     }
+    return armors[nearest];
+  }
 
-    // 快慢判定统一走 is_high_spin(): aim_point 在一次 plan 里被轨迹生成调用约 100 次,
-    // 用同一个低通判定保证整条轨迹走同一种打法, 不会在轨迹中间切换。
-    const bool high_spin = is_high_spin(target);
-    if (!high_spin && target.last_id >= 0 &&
-        target.last_id < static_cast<int>(armor_xyza_list.size()))
-    {  // 判断当前看到的装甲板在预测时间之后是否还在视野内
-      const double spin_sign = ekf_x(7) >= 0 ? 1.0 : -1.0;
-      const double d = tools::limit_rad(armor_xyza_list[target.last_id][3] - center_yaw) * spin_sign;
-      // ★2026-10-03 低速只在 [-low_speed_coming_angle, +low_speed_leaving_angle] 范围内追同一块板,
-      //   超出就换下一块。原来是 [-60, +20] 度, 一块板追 80 度, 太大。
-      if (d <= low_speed_leaving_angle_ && d >= -low_speed_coming_angle_)
-      {
-        min_dist = armor_xyza_list[target.last_id].head<2>().norm();
-        xyz = armor_xyza_list[target.last_id].head<3>();
-        yaw = armor_xyza_list[target.last_id](3);
-      }
+  // 瞄准和判定使用同一规则，但各自用对应预测时刻的装甲板位置。
+  const Eigen::Vector4d & Planner::low_speed_armor(const std::vector<Eigen::Vector4d> & armors, int last_id,
+                                                  double center_yaw, double vyaw) const
+  {
+    if (last_id >= 0 && last_id < static_cast<int>(armors.size()))
+    {
+      const double d = tools::limit_rad(armors[last_id][3] - center_yaw) * (vyaw >= 0 ? 1.0 : -1.0);
+      if (d <= low_speed_leaving_angle_ && d >= -low_speed_coming_angle_) return armors[last_id];
     }
+    return nearest_armor(armors);
+  }
+
+  Planner::AimResult Planner::aim_point(const Target & target, double bullet_speed) const
+  {
+    const auto ekf_x = target.ekf_x();
+    const auto armor_xyza_list = target.armor_xyza_list();
+    const double center_yaw = std::atan2(ekf_x[2], ekf_x[0]);
+    const bool high_spin = is_high_spin(target);
+    Eigen::Vector4d point = high_spin ? nearest_armor(armor_xyza_list)
+                                     : low_speed_armor(armor_xyza_list, target.last_id, center_yaw, ekf_x[7]);
 
     // ★2026-09-27 反陀螺(第二版): |vyaw| >= 90deg/s 时 yaw 固定, pitch 按"下一块转到正面的板"选高度。
     //
@@ -76,13 +73,12 @@ namespace auto_aim
     {
       const double cx = ekf_x[0];
       const double cy = ekf_x[2];
-      const double center_azim = std::atan2(cy, cx);
       const double spin_sign = ekf_x(7) > 0 ? 1.0 : -1.0;
 
       double best_d = -1e10;
-      for (int i = 0; i < static_cast<int>(armor_num); i++)
+      for (int i = 0; i < static_cast<int>(armor_xyza_list.size()); i++)
       {
-        double d = tools::limit_rad(armor_xyza_list[i][3] - center_azim) * spin_sign;
+        double d = tools::limit_rad(armor_xyza_list[i][3] - center_yaw) * spin_sign;
         if (d > leaving_angle_) continue;  // 已转离正对位置超过 leaving_angle, 不再瞄
         if (d > best_d)
         {
@@ -95,105 +91,43 @@ namespace auto_aim
       {
         const auto & p = armor_xyza_list[spin_armor_id];
         const double r_i = std::hypot(p[0] - cx, p[1] - cy);  // 该板自身半径(两层半径可能不同)
-        xyz = Eigen::Vector3d(cx - r_i * std::cos(center_azim), cy - r_i * std::sin(center_azim), p[2]);
-        min_dist = xyz.head<2>().norm();
-        yaw = center_azim;  // 仅用于画面显示: 正对我方的板面朝向
+        point = Eigen::Vector4d(cx - r_i * std::cos(center_yaw), cy - r_i * std::sin(center_yaw), p[2], center_yaw);
       }
     }
 
-    auto azim = std::atan2(xyz.y(), xyz.x());
-    auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
+    auto azim = std::atan2(point.y(), point.x());
+    auto bullet_traj = tools::Trajectory(bullet_speed, point.head<2>().norm(), point.z());
     if (bullet_traj.unsolvable) throw std::runtime_error("Unsolvable bullet trajectory!");
 
-    return {{tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_},
-            {xyz.x(), xyz.y(), xyz.z(), yaw}, spin_armor_id};
+    return {{tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_}, point, spin_armor_id};
   }
 
   // 前哨站还没稳定时，仍使用原来的备用瞄准点；禁发由 check_fire 处理。
   Planner::AimResult Planner::outpost_aim(const Target & target, double bullet_speed) const
   {
-    Eigen::Vector3d xyz;
-    double yaw;
-    auto min_dist = 1e10;
-
-    Eigen::VectorXd ekf_x = target.ekf_x();
-    std::vector<Eigen::Vector4d> armor_xyza_list = target.armor_xyza_list();
-    auto center_yaw = std::atan2(ekf_x[2], ekf_x[0]);
-
-    for (const auto & xyza : armor_xyza_list)
+    const auto ekf_x = target.ekf_x();
+    const auto armors = target.armor_xyza_list();
+    const auto & nearest = nearest_armor(armors);
+    const double center_yaw = std::atan2(ekf_x[2], ekf_x[0]);
+    const double speed = std::abs(ekf_x[7]);
+    // 前哨站沿用单侧判断，不套普通目标的低速窗口。
+    const bool use_last = speed < 90. / 57.3 && target.last_id >= 0 &&
+      target.last_id < static_cast<int>(armors.size()) &&
+      tools::limit_rad(armors[target.last_id][3] - center_yaw) < 60. / 57.3;
+    Eigen::Vector4d point = use_last ? armors[target.last_id] : nearest;
+    if (speed >= 1)
     {
-      auto dist = xyza.head<2>().norm();
-      if (dist < min_dist)
-      {
-        min_dist = dist;
-        xyz = xyza.head<3>();
-        yaw = xyza[3];
-      }
+      point.x() = ekf_x[0] - ekf_x[8] * std::cos(center_yaw);
+      point.y() = ekf_x[2] - ekf_x[8] * std::sin(center_yaw);
     }
-
-    double abs_vyaw = abs(ekf_x(7));
-    if (abs_vyaw < 90. / 57.3 && tools::limit_rad(armor_xyza_list[target.last_id][3] - center_yaw) < 60. / 57.3)
-    {  // 判断当前看到的装甲板在预测时间之后是否还在视野内
-      min_dist = armor_xyza_list[target.last_id].head<2>().norm();
-      xyz = armor_xyza_list[target.last_id].head<3>();
-      yaw = armor_xyza_list[target.last_id](3);
-    }
-
-    auto r = target.ekf_x()(8);
-    auto v_yaw = target.ekf_x()(7);
-
-    // 旋转中心的坐标
-    auto center_x = target.ekf_x()(0);
-    auto center_y = target.ekf_x()(2);
-
-    auto direction_yaw = atan2(center_y, center_x);
-    auto aim_point_x = center_x - r * std::cos(direction_yaw);
-    auto aim_point_y = center_y - r * std::sin(direction_yaw);
-    auto aim_point_z = xyz.z();
-
-    if (abs(v_yaw) < 1)
-    {
-      aim_point_x = xyz.x();
-      aim_point_y = xyz.y();
-    }
-    auto min_dist1 = min_dist;
-    if (target.name == ArmorName::outpost)
-    {
-      min_dist1 = 1e10;
-      double max_h_armor = 10e-6, min_h_armor = 10e+6;
-      size_t max_armor_id, min_armor_id;
-      for (int i = 0; i < 3; i++)
-      {
-        const auto & xyza = armor_xyza_list[i];
-        auto dist = xyza.head<2>().norm();
-        if (dist < min_dist1)
-        {
-          min_dist1 = dist;
-        }
-        if (max_h_armor < xyza(2))
-        {
-          max_h_armor = xyza(2);
-          max_armor_id = i;
-        }
-        if (min_h_armor > xyza(2))
-        {
-          min_h_armor = xyza(2);
-          min_armor_id = i;
-        }
-      }
-      size_t middle_armor_id = 0;
-      for (int i = 0; i < 3; i++)
-      {
-        if (min_armor_id != i && max_armor_id != i) middle_armor_id = i;
-      }
-      aim_point_z = armor_xyza_list[middle_armor_id](2);
-    }
-
-    auto azim = std::atan2(aim_point_y, aim_point_x);
-    auto bullet_traj = tools::Trajectory(bullet_speed, min_dist1, aim_point_z);
+    // 三块板取中间高度，距离仍取最近板的水平距离。
+    std::array<double, 3> heights{armors[0].z(), armors[1].z(), armors[2].z()};
+    std::sort(heights.begin(), heights.end());
+    point.z() = heights[1];
+    const auto azim = std::atan2(point.y(), point.x());
+    const auto bullet_traj = tools::Trajectory(bullet_speed, nearest.head<2>().norm(), point.z());
     if (bullet_traj.unsolvable) throw std::runtime_error("Unsolvable bullet trajectory!");
 
-    return {{tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_},
-            {aim_point_x, aim_point_y, aim_point_z, yaw}};
+    return {{tools::limit_rad(azim + yaw_offset_), bullet_traj.pitch + pitch_offset_}, point};
   }
 }

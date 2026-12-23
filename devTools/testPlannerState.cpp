@@ -195,6 +195,17 @@ int main(int argc, char ** argv)
     check(rejected("[1,0,0,0,1,0,0,0,.nan]"), "reject non-finite calibration");
     check(rejected("[1,0,0,0,1,0,0,0,-1]"), "reject mirrored calibration");
     check(rejected("[0,0,0,0,0,0,0,0,0]"), "reject degenerate calibration");
+
+    auto rejected_weights = [&](const char * key, const char * weights) {
+      auto yaml = YAML::LoadFile(config);
+      yaml[key] = YAML::Load(weights);
+      std::ofstream(path) << yaml;
+      try { Planner invalid_planner(path); }
+      catch (const YAML::BadConversion &) { return true; }
+      return false;
+    };
+    check(rejected_weights("Q_yaw", "[1]"), "reject undersized yaw state weights");
+    check(rejected_weights("R_pitch", "[1,2]"), "reject oversized pitch input weights");
   }
   Planner p(config);
   const auto initial = sample(p, first, 0);
@@ -253,6 +264,16 @@ int main(int argc, char ** argv)
   check(sample(tower, refresh(first, 125), 125).fire, "outpost state does not leak into normal track");
   tower.invalidate_track();
   check(!sample(tower, refresh(first, 130), 130).fire, "discarded command invalidates confirmation");
+
+  auto below = observation(ArmorName::outpost);
+  below.xyz_in_world.z() = -.5;
+  below.ypd_in_world = tools::xyz2ypd(below.xyz_in_world);
+  Target low_tower(below, start + 140ms, .23, 3, Eigen::VectorXd::Ones(11));
+  low_tower.tower_armor_hs[1] = {true, -.3};
+  low_tower.tower_armor_hs[2] = {true, -.4};
+  const auto fallback = sample(tower, low_tower, 140);
+  check(fallback.control && !fallback.fire && std::abs(tower.debug_xyza.z() + .4) < 1e-9,
+        "unready outpost stays inhibited with all three heights negative");
 
   Planner reference(config);
   auto high = make_target(ArmorName::four);

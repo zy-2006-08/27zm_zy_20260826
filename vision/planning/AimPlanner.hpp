@@ -7,6 +7,7 @@
 #include <deque>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "vision/tracking/TargetMotion.hpp"
 #include "tinympc/tiny_api.hpp"
@@ -63,6 +64,9 @@ namespace auto_aim
       Eigen::Vector4d xyza;
       int spin_armor_id = -1;
     };
+    static const Eigen::Vector4d & nearest_armor(const std::vector<Eigen::Vector4d> & armors);
+    const Eigen::Vector4d & low_speed_armor(const std::vector<Eigen::Vector4d> & armors, int last_id,
+                                          double center_yaw, double vyaw) const;
     AimResult aim_point(const Target & target, double bullet_speed) const;
     AimResult outpost_aim(const Target & target, double bullet_speed) const;
     Trajectory make_trajectory(Target target, double yaw0, double bullet_speed) const;
@@ -213,8 +217,6 @@ namespace auto_aim
     TinySolver * yaw_solver_;
     TinySolver * pitch_solver_;
 
-    void setup_yaw_solver(const std::string & config_path);
-    void setup_pitch_solver(const std::string & config_path);
   };
 
 }  // namespace auto_aim

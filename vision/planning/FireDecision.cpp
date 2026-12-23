@@ -8,51 +8,16 @@ namespace auto_aim
                                             double command_yaw, bool outpost_ready)
   {
     const auto armor_xyza = target.armor_xyza_list();
-    Eigen::Vector4d target_armor_xyza;
-    auto min_dist = 1e10;
-    int selected_id = -1;
-    for (int i = 0; i < static_cast<int>(armor_xyza.size()); ++i)
-    {
-      const auto & xyza = armor_xyza[i];
-      auto dist = xyza.head<2>().norm();
-      if (dist < min_dist)
-      {
-        min_dist = dist;
-        target_armor_xyza = xyza;
-        selected_id = i;
-      }
-    }
-
-    // 低速追板时，开火判断必须和 aim_point() 使用同一块 last_id 装甲板，
-    // 不能在这里再次按最近距离选另一块板，否则会出现“瞄旧板、按新板开火”。
     const auto ekf_x = target.ekf_x();
     const bool high_spin = is_high_spin(target);
-
-    // 高速时使用本周期选中的板号，不按判定时刻的距离重新选择。
-    // 这里已加入出膛和固定延迟，不能重新按最近距离换板。
-    if (high_spin && spin_armor_id >= 0 && spin_armor_id < static_cast<int>(armor_xyza.size()))
-    {
-      selected_id = spin_armor_id;
-      target_armor_xyza = armor_xyza[selected_id];
-    }
-    if (!high_spin && target.last_id >= 0 &&
-        target.last_id < static_cast<int>(armor_xyza.size()))
-    {
-      const double center_yaw = std::atan2(ekf_x[2], ekf_x[0]);
-      const double spin_sign = ekf_x(7) >= 0 ? 1.0 : -1.0;
-      const double d = tools::limit_rad(armor_xyza[target.last_id][3] - center_yaw) * spin_sign;
-      // 和 aim_point() 用同一个范围, 保证"瞄的板"和"按哪块板判开火"一致。
-      if (d <= low_speed_leaving_angle_ && d >= -low_speed_coming_angle_)
-      {
-        selected_id = target.last_id;
-        target_armor_xyza = armor_xyza[selected_id];
-      }
-    }
-
-    double target_yaw = target_armor_xyza(3);
-
+    const double center_yaw = std::atan2(ekf_x[2], ekf_x[0]);
+    // 低速在判定时刻重算相同规则；高速沿用本周期板号，取真实板而非虚拟瞄准点。
+    const bool has_spin_id = spin_armor_id >= 0 && spin_armor_id < static_cast<int>(armor_xyza.size());
+    const auto & target_armor_xyza = high_spin
+      ? (has_spin_id ? armor_xyza[spin_armor_id] : nearest_armor(armor_xyza))
+      : low_speed_armor(armor_xyza, target.last_id, center_yaw, ekf_x[7]);
+    const double target_yaw = target_armor_xyza(3);
     const double target_azimuth = atan2(target_armor_xyza(1), target_armor_xyza(0));
-    // feedback_yaw = gimbal_yaw;
 
     // ★2026-09-28 开火迟滞: 换板 / 丢目标一段时间后, 锁存状态作废, 重新走"进入窗口 + 确认"。
     const auto fire_now_t = now();
@@ -92,7 +57,7 @@ namespace auto_aim
       //   宽窗口上限仍受装甲板宽度约束(小板宽 135mm), 不会打出板。
       if (high_spin_armor_tolerance_slow_ > 0.0 && high_spin_window_vyaw_fast_ > high_spin_window_vyaw_slow_)
       {
-        const double v = std::abs(target.ekf_x()(7));
+        const double v = std::abs(ekf_x[7]);
         double k = (v - high_spin_window_vyaw_slow_) / (high_spin_window_vyaw_fast_ - high_spin_window_vyaw_slow_);
         k = std::clamp(k, 0.0, 1.0);
         shoot_range = high_spin_armor_tolerance_slow_ + k * (high_spin_armor_tolerance_ - high_spin_armor_tolerance_slow_);
@@ -139,13 +104,8 @@ namespace auto_aim
     }
 
     // 平移时按指令判窗口，但仍要求云台跟上指令。
-    double fire_gimbal_yaw = gimbal_yaw;
-    bool cmd_gimbal_far = false;
-    if (fire_cmd_gimbal_tol_ > 0.0 && translating)
-    {
-      fire_gimbal_yaw = command_yaw;
-      cmd_gimbal_far = std::abs(tools::limit_rad(command_yaw - gimbal_yaw)) > fire_cmd_gimbal_tol_;
-    }
+    const bool check_gimbal = translating && fire_cmd_gimbal_tol_ > 0.0;
+    const double fire_gimbal_yaw = check_gimbal ? command_yaw : gimbal_yaw;
 
     if (target.name == ArmorName::base || target.name == ArmorName::outpost) shoot_range = tower_and_base_armor_tolerance_;
 
@@ -160,13 +120,8 @@ namespace auto_aim
     double by = target_armor_xyza(1) - 0.5f * shoot_range * cos(target_yaw);
     double angle_a = atan2(ay, ax);
     double angle_b = atan2(by, bx);
-    double angle_c = atan2(target_armor_xyza(1), target_armor_xyza(0));
-    // double allow_fire_ang_max = angle_c - angle_b;
-    // double allow_fire_ang_min = angle_c - angle_a;
-    double allow_fire_ang_max = std::max(angle_a, angle_b) - angle_c;
-    double allow_fire_ang_min = std::min(angle_a, angle_b) - angle_c;
-    allow_fire_ang_max = tools::limit_rad(allow_fire_ang_max);
-    allow_fire_ang_min = tools::limit_rad(allow_fire_ang_min);
+    double allow_fire_ang_max = tools::limit_rad(std::max(angle_a, angle_b) - target_azimuth);
+    double allow_fire_ang_min = tools::limit_rad(std::min(angle_a, angle_b) - target_azimuth);
     // ★2026-10-08 高速小陀螺 + 靶车往左平移: 开火窗口整体往右挪(yaml high_spin_left_shift, 米, 0 = 关)。
     //   实车: 这种工况弹丸落在板左侧 1~2cm, 部分打出板。窗口宽度不变, 只挪位置:
     //   要等板再往左多转一点(板在云台左边)才开火, 落点相对板往右移。
@@ -174,8 +129,7 @@ namespace auto_aim
     //   原地小陀螺 / 往右平移 / 慢速 / 不转 完全不变。v_lat > 0 = 往左(yaw 增大 = 左)。
     if (high_spin && high_spin_left_shift_ != 0.0)
     {
-      const double los_s = std::atan2(ekf_x[2], ekf_x[0]);
-      const double v_lat_s = -ekf_x[1] * std::sin(los_s) + ekf_x[3] * std::cos(los_s);
+      const double v_lat_s = -ekf_x[1] * std::sin(center_yaw) + ekf_x[3] * std::cos(center_yaw);
       if (v_lat_s >= high_spin_left_shift_min_speed_)
       {
         const double dist_s = std::max(0.5, std::hypot(target_armor_xyza(0), target_armor_xyza(1)));
@@ -185,54 +139,31 @@ namespace auto_aim
       }
     }
 
-    double control_delta_angle = tools::limit_rad(atan2(target_armor_xyza(1), target_armor_xyza(0)) - fire_gimbal_yaw);
-    bool suggest_fire = (control_delta_angle < allow_fire_ang_max && control_delta_angle > allow_fire_ang_min);
-    // 诊断: 记下每一道门的结果(只写成员变量, 不改行为)
-    debug_fire_gate_ = 0;
-    debug_fire_win_deg_ = (allow_fire_ang_max - allow_fire_ang_min) * 0.5 * 57.3;
-    debug_fire_delta_deg_ = control_delta_angle * 57.3;
-    debug_fire_dgim_deg_ = tools::limit_rad(command_yaw - gimbal_yaw) * 57.3;
-    debug_fire_trans_ = false;
-    // Predicted-frame face (diagnostic only).
-    {
-      const double sign_v = ekf_x[7] >= 0 ? 1.0 : -1.0;
-      debug_fire_pface_deg_ =
-        tools::limit_rad(target_yaw - std::atan2(ekf_x[2], ekf_x[0])) * sign_v * 57.2958;
-    }
-    if (!suggest_fire) debug_fire_gate_ |= 1;               // 1 指令/枪口不在窗口
+    // 双角差窗口包含边界，几何窗口不包含；首次确认的中心限制仍按几何窗口算。
+    const bool dual_angle = check_gimbal && fire_trans_aim_tol_ > 0.0;
+    const double hold = dual_angle && fire_latched_ ? fire_trans_hold_scale_ : 1.0;
+    const double control_delta_angle = tools::limit_rad(target_azimuth - fire_gimbal_yaw);
+    const double delta = dual_angle ? tools::limit_rad(command_yaw - target_azimuth) : control_delta_angle;
+    const double half_window = dual_angle ? fire_trans_aim_tol_ * hold : (allow_fire_ang_max - allow_fire_ang_min) * 0.5;
+    const bool in_window = dual_angle ? std::abs(delta) <= half_window
+                                      : delta < allow_fire_ang_max && delta > allow_fire_ang_min;
+    const double d_gim = tools::limit_rad(command_yaw - gimbal_yaw);
+    const bool cmd_gimbal_far = check_gimbal && std::abs(d_gim) > fire_cmd_gimbal_tol_ * hold;
+    const bool switching = fire_now_t < fire_block_until_t_;
+    const bool spent = low_speed && fire_spent_;
+    bool suggest_fire = in_window && !cmd_gimbal_far && !switching && !braking && !spent && outpost_ready;
 
-    // 同时配置了两个角度阈值时，平移用双角差判定。下方保护仍然生效。
-    if (fire_trans_aim_tol_ > 0.0 && translating && fire_cmd_gimbal_tol_ > 0.0)
-    {
-      const double k = fire_latched_ ? fire_trans_hold_scale_ : 1.0;
-      const double d_aim = tools::limit_rad(command_yaw - std::atan2(target_armor_xyza(1), target_armor_xyza(0)));
-      const double d_gim = tools::limit_rad(command_yaw - gimbal_yaw);
-      suggest_fire = std::abs(d_aim) <= fire_trans_aim_tol_ * k;
-      cmd_gimbal_far = std::abs(d_gim) > fire_cmd_gimbal_tol_ * k;
-      debug_fire_gate_ = suggest_fire ? 0 : 1;
-      debug_fire_win_deg_ = fire_trans_aim_tol_ * k * 57.3;   // 诊断: 这条路径下窗口 = tol
-      debug_fire_delta_deg_ = d_aim * 57.3;                   // 诊断: 指令离板预测
-      debug_fire_dgim_deg_ = d_gim * 57.3;                    // 诊断: 指令离云台
-      debug_fire_trans_ = true;
-    }
-    if (cmd_gimbal_far) debug_fire_gate_ |= 2;              // 2 云台离指令 > tol
-    if (fire_now_t < fire_block_until_t_) debug_fire_gate_ |= 4;  // 4 换板等待
-    if (braking) debug_fire_gate_ |= 8;                     // 8 急刹
-    if (low_speed && fire_spent_) debug_fire_gate_ |= 16;   // 16 本块板已用完
-    if (cmd_gimbal_far) suggest_fire = false;
-
-    if (!outpost_ready) suggest_fire = false;
-
-    // 两档都要有新观测才能完成确认，低速还需满足持续时间。
-    if (fire_now_t < fire_block_until_t_)
-      suggest_fire = false;
-    if (braking) suggest_fire = false;
-    // ★2026-10-03 低速"一次开火"状态机:
-    //   进窗 -> 连续在窗内 fire_confirm_time_ -> 开火 fire_max_duration_ -> 结束,
-    //   结束后标记 fire_spent_, 同一块板即使还在窗口内也不再开火, 直到换板/丢目标。
-    //   原来到时只清 fire_latched_, 目标仍在窗内就立刻重新确认又开火, 所以两次开火之间没有间隔。
-    //   要求开火时云台已在中心: 起火判定用 fire_center_ratio_ 收窄后的窗口。
-    if (low_speed && fire_spent_) suggest_fire = false;
+    // 诊断沿用原位定义，不参与判定。
+    debug_fire_gate_ = in_window ? 0 : 1;
+    if (cmd_gimbal_far) debug_fire_gate_ |= 2;
+    if (switching) debug_fire_gate_ |= 4;
+    if (braking) debug_fire_gate_ |= 8;
+    if (spent) debug_fire_gate_ |= 16;
+    debug_fire_win_deg_ = half_window * 57.3;
+    debug_fire_delta_deg_ = delta * 57.3;
+    debug_fire_dgim_deg_ = d_gim * 57.3;
+    debug_fire_trans_ = dual_angle;
+    debug_fire_pface_deg_ = tools::limit_rad(target_yaw - center_yaw) * (ekf_x[7] >= 0 ? 1.0 : -1.0) * 57.2958;
 
     if (low_speed && !fire_latched_ && suggest_fire && fire_center_ratio_ < 1.0)
     {

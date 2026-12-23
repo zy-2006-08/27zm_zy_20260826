@@ -64,7 +64,11 @@ V2 在 CRC 前增加电控读取陀螺仪的时间 `pose_time_us`（32 位微秒
 | `target.cpp` | [vision/tracking/TargetMotion.cpp](vision/tracking/TargetMotion.cpp) | 估计目标的位置、速度和转动状态 |
 | `planner.cpp` | [vision/planning/AimPlanner.cpp](vision/planning/AimPlanner.cpp) | 根据目标状态计算云台指令和开火决策 |
 
+我方步兵使用 `Tracker::track()`，离线工具保留 `test_track()`。移除的是我方哨兵运行入口，不是对方哨兵类别。前哨站和基地仍使用各自的模型。
+
 `.hpp` 类似单片机项目里的 `.h`。`Planner` 的函数声明集中在 [AimPlanner.hpp](vision/planning/AimPlanner.hpp)，实现按工作分开，就像一个模块有多个 `.c` 文件。
+
+跟踪器已删除现用配置未启用的 6 个 `ekf_angle_r_*` 调试项和对应分支。配置检查和跟踪器启动都会拒绝带这些旧键的配置；复现旧实验请配套使用旧程序。
 
 **看规划器先读 [AimPlanner.cpp](vision/planning/AimPlanner.cpp) 的 `plan()`**。主程序和仿真都只调用它。要查细节，再按问题打开对应文件：
 
@@ -72,10 +76,10 @@ V2 在 CRC 前增加电控读取陀螺仪的时间 `pose_time_us`（32 位微秒
 | --- | --- |
 | 启动时读了哪些参数 | [PlannerConfig.cpp](vision/planning/PlannerConfig.cpp) |
 | 怎样利用最近的观测修正平移预测 | [TranslationPrediction.cpp](vision/planning/TranslationPrediction.cpp) |
-| 选哪块板，瞄准点在哪里 | [AimPoint.cpp](vision/planning/AimPoint.cpp) |
-| 怎样从一串预测位置算出两轴指令 | [GimbalMpc.cpp](vision/planning/GimbalMpc.cpp) |
-| 换板时为什么限制转动，前哨站未稳定时怎么处理 | [GimbalFollow.cpp](vision/planning/GimbalFollow.cpp) |
-| 哪些条件允许或阻止开火请求 | [FireDecision.cpp](vision/planning/FireDecision.cpp)，最后的高速稳定等待在 `plan()` |
+| 选哪块板 | [AimPoint.cpp](vision/planning/AimPoint.cpp)，在各自预测时刻选水平距离最近的板 |
+| 怎样算两轴指令 | [GimbalMpc.cpp](vision/planning/GimbalMpc.cpp)，转得快慢都走同一套 MPC |
+| 哪里限制水平变化率和前馈 | [GimbalFollow.cpp](vision/planning/GimbalFollow.cpp)，按实际间隔限幅，前哨站未就绪的备用角度由 `plan()` 单独选择 |
+| 哪些条件允许或阻止开火请求 | [FireDecision.cpp](vision/planning/FireDecision.cpp)，转速状态和稳定等待由 `update_motion()` 统一计算，`plan()` 做最后保护 |
 
 模型实现都在 [vision/detection/models/](vision/detection/models/)。`AutoAim.yaml` 当前选择 `yolov8`，看 `YoloV8.cpp`；配置名 `yolo7` 对应 `YoloV8Variant.cpp`，它是调整角点排序的 v8 变体，不是 YOLOv7。
 
@@ -90,11 +94,10 @@ V2 在 CRC 前增加电控读取陀螺仪的时间 `pose_time_us`（32 位微秒
 
 ## 2. 只能在 Linux 上编译
 
-x86_64（各种 NUC）或 aarch64（Jetson Orin Nano 之类）。Windows 上编译不过去，不是配置问题，是三条硬性原因：
+x86_64（各种 NUC）或 aarch64（Jetson Orin Nano 之类）。完整工程依赖 Linux 环境：
 
 1. **相机 SDK 链接 Linux 的 `.so`。** 海康的 `libMvCameraControl.so` 在 `hardware/hikrobot/lib/amd64` 和 `hardware/hikrobot/lib/arm64`；大恒的 `libgxiapi.so` 要装系统级 SDK。
-2. **代码直接用了 Linux 内核头文件。** 例如 `hardware/socketcan.hpp` 中的 `<linux/can.h>`。
-3. **CPU 架构有检查。** 具体见 `hardware/CMakeLists.txt`。
+2. **CPU 架构有检查。** 具体见 `hardware/CMakeLists.txt`。
 
 另外 OpenVINO 默认按装在 `/opt/intel` 下找，这个路径也是 Linux 的习惯。
 
@@ -247,7 +250,7 @@ cd build
 | 程序 | 干什么 |
 | --- | --- |
 | `rb_auto_aim_debug` | 上场 / 调试主程序：接相机 + 串口，跑完整自瞄链路并 imshow 显示（默认 `../configs/AutoAim.yaml`） |
-| `detect_test` | 接相机看识别框，不需要 C 板。默认读 `../configs/DetectionTest.yaml` |
+| `detect_test` | 相机识别测试，不需要 C 板。默认读 `../configs/DetectionTest.yaml`。画面通过 Rerun 输出，未编入 SDK 时没有图像窗口。 |
 | `camera_tuning` | 调相机曝光、增益等参数 |
 | `hik_grab` | 海康相机采图检查 |
 | `capture` | 标定数据采集：遥控云台拍照，同时存下每张图对应的四元数 |
@@ -288,7 +291,7 @@ mkdir -p assets/img_with_q
 sudo usermod -aG dialout $USER
 ```
 
-**看曲线图要装 PlotJuggler。** `tools/plotter.hpp` 把数据打成 JSON，用 UDP 发到 `127.0.0.1:9870`。接收端是 PlotJuggler，它不是 matplotlib，也不需要 Python：
+**用 PlotJuggler 看曲线。** `tools/plotter.hpp` 默认将 JSON 数据通过 UDP 发到 `100.94.91.114:9870`，不是本机回环地址。先核对接收端地址，再使用 PlotJuggler：
 
 ```bash
 sudo apt install -y plotjuggler
@@ -306,9 +309,9 @@ sudo apt install -y plotjuggler
 | --- | --- |
 | `src/` | 主程序入口 `RobotMain.cpp` |
 | `vision/` | 原 `tasks/auto_aim/`，识别、解算、跟踪和规划 |
-| `hardware/` | 原 `io/`，相机、串口和 CAN；`gimbal/` 只放云台通信 |
+| `hardware/` | 原 `io/`，相机和串口；`gimbal/` 只放云台通信 |
 | `devTools/` | 原 `scripts/`，编译、运行、后台管理和日志摘要 |
-| `tools/` | 工具层，数学、卡尔曼滤波、弹道、日志、YAML 解析、曲线图、录像 |
+| `tools/` | 工具层，数学、卡尔曼滤波、弹道、日志、YAML 解析、曲线图 |
 | `calibration/` | 标定程序，相机内参与手眼标定的完整流程 |
 | `configs/` | 每台机器人一个 YAML，相机参数、串口、偏移量、滤波与火控参数都在这里 |
 | `assets/` | 模型权重、标定数据等资源 |

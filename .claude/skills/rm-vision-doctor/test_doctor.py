@@ -3,16 +3,30 @@ from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import sys
 
 import doctor
+sys.path.insert(0, str(doctor.SKILLS.parents[1] / 'devTools'))
+from snapshot_files import snapshot
 
 
 class AcceptanceTest(unittest.TestCase):
+    def test_snapshot_only_skips_unreferenced_source_deletions(self):
+        with patch('snapshot_files.subprocess.check_output', return_value=b'missing.cpp\0'), \
+             patch('snapshot_files.subprocess.run') as grep:
+            grep.return_value.returncode = 1
+            self.assertEqual(snapshot(['tools']), [])
+            for status in (0, 2):  # 仍被引用，或 grep 本身失败
+                grep.return_value.returncode = status
+                with self.assertRaises(ValueError):
+                    snapshot(['tools'])
+
     def test_zero_tx_is_not_full_acceptance(self):
         lines = ['RM_PASS ' + step for step in ('config', 'build', 'ctest', 'preview', 'safety')]
         lines += ['RM_END zero_tx', 'spvision: Stopped']
-        lines += [f'{i:2}/10 Test {"#" + str(i):>3}: {name} .... Passed    0.01 sec' for i, name in enumerate(
-            ('ConfigValidation', 'WriteDiagnostics', 'Publication', 'PlannerState'), 1)]
+        lines += [f'{i:2}/11 Test {"#" + str(i):>3}: {name} .... Passed    0.01 sec' for i, name in enumerate(
+            ('ConfigValidation', 'WriteDiagnostics', 'Publication', 'PlannerState', 'ArmorIdentity'), 1)]
         def passes(rows):
             return all(ok for _, ok in doctor.linux_checks('\n'.join(rows)))
         self.assertTrue(passes(lines))

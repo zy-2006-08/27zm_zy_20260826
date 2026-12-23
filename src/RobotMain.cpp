@@ -134,6 +134,8 @@ int main(int argc, char * argv[])
     auto t0 = std::chrono::steady_clock::now();  // 调试曲线横轴的时间零点。
     auto next_probe = t0;
     auto next_clock_log = t0 + 2s;
+    auto next_fit_log = t0 + 2s;
+    int fit_inputs = 0, fit_solved = 0, fit_valid = 0, fit_used = 0;
     frame_timing::Time last_invalidation{};
     uint16_t last_bullet_count = 0;
 
@@ -154,7 +156,8 @@ int main(int argc, char * argv[])
       };
       if (!usable()) target.reset();
 
-      //MPC预测以及+自家火控
+      // 统计规划调用而非图像帧；最终复查可能清空 target。
+      fit_inputs += target.has_value();
       auto plan = planner.plan(target, gs.bullet_speed, gs.yaw);
 
       // 1. 设置默认值
@@ -281,7 +284,17 @@ int main(int argc, char * argv[])
       }
       // ===== /FIREPROBE =====
 
-      robot_debug::plot_plan(plotter, tools::delta_time(std::chrono::steady_clock::now(), t0), gs, plan, target,
+      const auto plot_time = std::chrono::steady_clock::now();
+      fit_solved += planner.debug_obs_fit_solved_;
+      fit_valid += planner.debug_obs_fit_raw_ok_;
+      fit_used += planner.debug_obs_fit_used_;
+      if (plot_time >= next_fit_log)
+      {
+        tools::logger()->info("[观测拟合] 有目标调用 {}, 执行 {}, 通过 {}, 写入副本 {}", fit_inputs, fit_solved, fit_valid, fit_used);
+        next_fit_log = plot_time + 2s;
+        fit_inputs = fit_solved = fit_valid = fit_used = 0;
+      }
+      robot_debug::plot_plan(plotter, tools::delta_time(plot_time, t0), gs, plan, target,
                              tx_pitch, bullet_count_increased);
 
       if ((mapped || clock_debug) && !quit && frame_timing::Clock::now() >= next_probe)

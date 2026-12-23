@@ -178,8 +178,7 @@ endif()
 target_link_libraries(camera_tuning ${OpenCV_LIBS} fmt::fmt yaml-cpp tools gxiapi MvCameraControl)
 
 # hik_grab 海康相机独立取图工具。
-# 与 camera_tuning 同属"绕过 io::Camera 直连厂商 SDK"这一类, 但方向相反:
-# camera_tuning 只支持大恒(链 gxiapi), hik_grab 只支持海康(链 MvCameraControl)。
+# camera_tuning 直连大恒和海康 SDK；hik_grab 只需要海康 SDK。
 #
 # 为什么不链接 io:
 #   io::Camera::initSDK() 无条件调用 DahengCamera::initSDK(), 也就是说走 io

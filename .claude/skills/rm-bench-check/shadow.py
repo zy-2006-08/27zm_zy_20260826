@@ -2,10 +2,12 @@
 import difflib
 from pathlib import Path
 import re
-import subprocess
+import sys
 import tarfile
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2] / 'devTools'))
+from snapshot_files import snapshot
 
 
 def bundle(out, sn, port):
@@ -70,16 +72,13 @@ def bundle(out, sn, port):
         edits.append((matches[0], f'{key}: "{value}"'))
     change(config, edits)
     (out / 'shadow.diff').write_text(''.join(diff))
-    files = subprocess.check_output(['git', 'ls-files', '-z', 'CMakeLists.txt', 'hardware', 'tools',
-                                     'src', 'vision', 'calibration', config, 'assets/yolov8.xml',
-                                     'assets/yolov8.bin', 'assets/tiny_resnet.onnx']).decode().split('\0')
+    files = snapshot(['CMakeLists.txt', 'hardware', 'tools', 'src', 'vision', 'calibration', config,
+                      'assets/yolov8.xml', 'assets/yolov8.bin', 'assets/tiny_resnet.onnx'])
     archive = out / 'snapshot.tar.gz'
     with tarfile.open(archive, 'w:gz') as tar:
         for name in files:
             if not name.endswith(('CMakeLists.txt', '.cpp', '.cc', '.hpp', '.h', '.so', '.xml', '.onnx', '.bin', '.yaml')):
                 continue
-            if not Path(name).is_file() or Path(name).resolve() != Path.cwd() / name:
-                raise ValueError('非普通文件：' + name)
             tar.add(name)
         tar.add(overlay, 'overlay')
         tar.add(HERE / 'bench.sh', 'bench.sh')

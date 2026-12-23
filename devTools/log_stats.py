@@ -14,6 +14,8 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")  # 终端颜色码, screen 录下来的 aim
 HEAD = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\] \[(\w+)\] (.*)")
 FRAME = re.compile(r"^(fps::|\[\d+\] yolo: )")  # 兼容旧日志中的 [帧号] yolo:
 OBS = re.compile(r"\[观测\] 近2秒 (\d+) 帧, 检测非空 (\d+) 帧, 筛后非空 (\d+) 帧, 解算成功 (\d+) 帧")
+FIT = re.compile(r"\[观测拟合\] 有目标调用 (\d+), 执行 (\d+), 通过 (\d+), 写入副本 (\d+)")
+DROP = re.compile(r"(?:对齐失败，丢弃|期间丢弃) (\d+) 帧")
 LEGACY = re.compile(r"\[识别率\] 近2秒 (\d+) 帧, 有目标 (\d+) 帧")
 REFINE = re.compile(r"角点精修 (\d+)/(\d+) 成功")
 SENT = re.compile(r"\[Gimbal\] (?:近2秒发出|本周期尝试写) (\d+) 帧")
@@ -104,6 +106,13 @@ class Report:
     mode_switches: int = 0
     shots: int = 0
     pitch_clamps: int = 0
+    first_error: str = ""
+    write_error: str = ""
+    dropped: int | None = None
+    fit_inputs: int | None = None
+    fit_solved: int = 0
+    fit_valid: int = 0
+    fit_used: int = 0
     warnings: Counter[str] = field(default_factory=Counter)
     startup: list[str] = field(default_factory=list)
     tail: deque[str] = field(default_factory=lambda: deque(maxlen=5))
@@ -168,6 +177,20 @@ def add_line(r: Report, t: datetime, level: str, msg: str) -> None:
     r.last = t
     sec = (t - r.first).total_seconds()
     w = r.seconds.setdefault(int(sec), Window())
+    if level in ('error', 'critical') and not r.first_error:
+        r.first_error = f"{t:%H:%M:%S} {msg}"
+    if msg.startswith('[Gimbal] Failed to write serial:') and not r.write_error:
+        r.write_error = f"{t:%H:%M:%S} {msg}"
+    if msg.startswith('[对时]') and (drop := DROP.search(msg)):
+        r.dropped = (r.dropped or 0) + int(drop.group(1))
+    if fit := FIT.fullmatch(msg):
+        inputs, solved, valid, used = map(int, fit.groups())
+        # 平滑量可能跨调用保留，写入次数不一定小于本期通过次数。
+        if valid <= solved <= inputs and used <= inputs:
+            r.fit_inputs = (r.fit_inputs or 0) + inputs
+            r.fit_solved += solved
+            r.fit_valid += valid
+            r.fit_used += used
     if FRAME.match(msg):
         w.frames += 1
         r.main_start = sec if r.main_start is None else r.main_start

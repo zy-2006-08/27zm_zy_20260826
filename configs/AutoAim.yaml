@@ -83,9 +83,9 @@ outpost_max_temp_lost_count: 75  # 前哨站允许暂时丢失的帧数
 yaw_offset: -0.45  # 水平角修正
 pitch_offset: 1.2  # 俯仰角修正
 
-# 水平跟随限制｜步长单位为°/规划周期；前馈上限供第六节读取。
-low_speed_yaw_step_limit_deg: 0.05  # 水平指令基础步长上限（°/规划周期）
-low_speed_yaw_vel_limit_deg: 60  # 水平速度前馈上限（°/s），0 不限
+# 水平限制｜按实际经过时间计算。10 由旧步长 0.05° / 主循环名义等待 5 ms 换算，非实测。
+yaw_slew_rate_deg_s: 10  # 连续水平角指令变化率上限（°/s）
+yaw_feedforward_limit_deg_s: 60  # 水平速度前馈上限（°/s），0 不限
 
 # 跟随误差门限｜与第六节 fire_trans_aim_tol_deg 共同判断。
 fire_cmd_gimbal_tol_deg: 2.0  # 云台与指令的角差上限（°）
@@ -95,17 +95,11 @@ max_yaw_acc: 50
 # 俯仰限幅是防振和减轻拖影的临时保护，代价是跟随变慢；未验证稳定前不要提高。
 max_pitch_acc: 25
 
-# 六、通用规则（策32项）
-# 离板角与高低速状态
-leaving_angle: 20  # 离板角，也是未单配低速离板角时的默认值
+# 六、通用规则（策17项）｜默认项见 doc/规划器换车核对表.md。
 # 高低速切换｜进入阈值高于退出阈值，避免临界转速反复切换。
 spin_select_tau: 0.6  # 转速低通滤波时间常数（s）
 spin_enter_high: 1.5  # 进入高速的转速（rad/s）
 spin_exit_high: 0.3  # 退出高速的转速（rad/s）
-# spin_enter_high 不是 decision_speed 的延迟分界。
-
-# 低速水平跟随
-low_speed_yaw_spin_vyaw: 0.6  # 转速达到此值后按旋转目标限幅（rad/s）
 
 # 开火窗口与确认｜按板面全宽（m）计算，左右各取一半。末尾带下划线的键名不可改。
 small_armor_tolerance: 0.05  # 小装甲板
@@ -115,72 +109,36 @@ tower_and_base_armor_tolerance_: 0.10  # 前哨站和基地
 fire_exit_scale: 2.0  # 已开火时窗口放宽倍数，1 关闭迟滞
 fire_confirm_time: 0.05  # 低速连续在窗内的确认时间（s），0 不等待
 fire_switch_settle_time: 0.07  # 低速换板后的稳定等待时间（s）
-# 平移双角度放宽倍数另用 fire_trans_hold_scale。
 
 # 高速旋转目标｜小板窗口在两档转速之间线性插值，区间外取对应端点宽度。
-high_spin_window_vyaw_slow: 3.0  # 慢端转速（rad/s）
+# 慢端转速沿用默认 3 rad/s。
 high_spin_armor_tolerance_slow: 0.08  # 慢端宽度（m），0 关闭插值
 high_spin_window_vyaw_fast: 6.5  # 快端转速（rad/s）
 high_spin_armor_tolerance: 0.025  # 快端宽度（m），0 沿用普通小板窗口
-# 高速中心前馈与单向偏移｜水平速度上限见第五节，单向偏移见第七节。
-high_spin_center_vel_ff: true  # 高速旋转并平移时用车中心方位角速度作前馈
-high_spin_center_ff_min_speed: 0.3  # 启用前馈的最低车速（m/s）
 
-# 平移与急刹判定
-trans_fire_speed: 0.3  # 非高速且转速低于 low_speed_yaw_spin_vyaw 时，判为平移的最低车速（m/s）
+# 平移与急刹判定｜急刹保持时间沿用默认 0.15 s。
 fire_brake_decel: 3.0  # 急刹减速度阈值（m/s²），0 关闭急刹判断
-fire_brake_hold: 0.15  # 急刹后暂停开火的时间（s）
 
 # 两个角度阈值均为正且指令有效时，按指令与预测板、云台与指令的偏差判断水平窗口。
 fire_trans_aim_tol_deg: 4.0  # 指令与预测板的角差上限（°）
-fire_trans_hold_scale: 1.25  # 已开火时角差阈值的放宽倍数
 # fire_cmd_gimbal_tol_deg 在第五节。
 
-# 平移观测拟合｜起步、加减速预测偏差大时，结合回放核对拟合窗口与修正上限。
+# 平移观测拟合｜二阶拟合，不直接替换滤波位置。
 obs_fit_enable: true
-obs_fit_window: 0.2  # 最近观测的时间跨度（s）
-obs_fit_order: 2  # 1 匀速，2 匀加速
-obs_fit_max_shift: 0.3  # 位置偏差超过此值时舍弃修正（m）
-obs_fit_max_dv: 1.5  # 速度修正上限（m/s）
-obs_fit_vel_only: true  # 保留滤波位置，只用拟合的速度和加速度
 
-# 云台规划权重（MPC）｜Q/R 一起解释，不是电流限幅。
-Q_yaw: [9e6, 0]
-R_yaw: [1]
-Q_pitch: [9e6,0]
-R_pitch: [1]
+# 两轴 MPC 共用权重，分别求解；各轴加速度约束在第五节。
+mpc_Q: [9e6, 0]
+mpc_R: [1]
 
-# 七、历史经验补偿（补14项）
-# 低速换板与限幅补偿
-low_speed_yaw_limit_switch_only: true  # 非旋转时仅对换板跳变限幅
-low_speed_yaw_switch_jump_deg: 0.5  # 换板触发限幅的单周期跳变（°）
-low_speed_yaw_spin_hold: 0.3  # 转速回落后继续保持限幅的时间（s）
-# 平移跟随滞后时，检查车中心方位变化对步长的补偿和速度前馈。
-low_speed_yaw_step_follow_center: true  # 按车中心方位变化放宽步长
-low_speed_yaw_follow_min_speed: 0.5  # 启用步长补偿的最低车速（m/s）
-low_speed_yaw_follow_gain: 1.5  # 方位角速度 × 周期 × 此系数为额外步长
-low_speed_yaw_vel_follow_cmd: true  # 非旋转限幅时用指令变化率作速度前馈
-
-# 判定时刻与出膛延迟
-fire_extra_delay: 0.030  # 开火判定的历史附加时间（s），不属于相机对时，也不是实测延迟
-# 出膛延迟｜四项必填，距离相差须超过 0.1 m。线性插值，区间外外推且不低于 0。
-shoot_latency_near_dist: 2.0  # 近端距离（m）
-shoot_latency_near: 0.055  # 近端延迟（s）
-shoot_latency_far_dist: 4.0  # 远端距离（m）
-shoot_latency_far: 0.045  # 远端延迟（s）
+# 七、旧车经验补偿（补5项）｜不是实测硬件常数，换车不要照搬。
+# 判定附加时间 = max(下限, 截距 + 斜率 × 水平距离)，不参与相机对时。
+decision_delay_intercept: 0.095  # s
+decision_delay_slope: -0.005  # s/m
+decision_delay_floor: 0.030  # s
 
 # 高速单向窗口偏移
 high_spin_left_shift: 0.015  # 目标左移时的窗口偏移（m），正值向右，0 关闭
 high_spin_left_shift_min_speed: 0.5  # 触发偏移的最低左向横移速度（m/s）
-
-# 八、当前零值或等效分档（零4项）
-# 目标距离修正｜进入初次飞行时间和第七节延迟表，不改 PnP 输出。
-target_dist_error: 0.0  # 距离修正
-
-# 按转速选择额外预测延迟。两项都为 0 也不会取消弹丸飞行时间。
-decision_speed: 8  # 分界转速（rad/s）
-high_speed_delay_time: 0  # 高速延迟（s）
-low_speed_delay_time: 0  # 低速延迟（s）
 
 # 附录：历史标定留档（不生效）｜不可与现用标定混用，支架变动后必须重新标定。
 # 6mm camera

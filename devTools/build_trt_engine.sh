@@ -8,7 +8,7 @@
 #
 #      bash devTools/build_trt_engine.sh
 #
-#  Input : assets/yolov8.onnx   (exported from assets/yolov8.xml by tools/ir2onnx.py)
+#  Input : assets/yolov8.onnx   (not bundled; supply a compatible ONNX export)
 #  Output: assets/yolov8_fp16.engine  (default path read by YoloSelector.cpp)
 #  Takes a few minutes. x86 machines do not need this: they use OpenVINO.
 # ============================================================================
@@ -24,7 +24,7 @@ if [ ! -x "$TRTEXEC" ]; then
     exit 1
 fi
 if [ ! -f "$ONNX" ]; then
-    echo "!! $ONNX not found. Export it first: python3 tools/ir2onnx.py" >&2
+    echo "!! $ONNX not found. Supply a compatible ONNX export; this repo does not include a converter." >&2
     exit 1
 fi
 

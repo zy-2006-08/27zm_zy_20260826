@@ -65,7 +65,6 @@ int main(int argc, char ** argv)
     std::list<Armor> armors;
     if (visible) {
       armors.emplace_back(10, 0.99f, cv::boundingRect(points), points);
-      armors.back().priority = ArmorPriority::third;
     }
     sim_solve_time = {};
     const auto track_start = Clock::now();

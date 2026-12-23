@@ -18,6 +18,9 @@ cat >> CMakeLists.txt <<'EOF'
 
 add_executable(rm_sim .claude/skills/rm-vision-doctor/Simulate.cpp)
 target_link_libraries(rm_sim ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
+add_executable(testArmorIdentity devTools/testArmorIdentity.cpp)
+target_compile_options(testArmorIdentity PRIVATE -UNDEBUG)
+add_test(NAME ArmorIdentity COMMAND testArmorIdentity)
 add_executable(testPlannerState devTools/testPlannerState.cpp)
 target_link_libraries(testPlannerState ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
 add_test(NAME PlannerState COMMAND testPlannerState)
@@ -44,7 +47,7 @@ cmake --build build -j3 --target checkAutoAim
 (cd build && ./checkAutoAim ../configs/AutoAim.yaml)
 echo 'RM_PASS config'
 cmake --build build -j3 --target rb_auto_aim_debug rm_sim rm_board testPreviewValidation testPlannerState testPublication testWriteDiagnostics \
-    calibrate_input test{CameraClock,CameraTiming,ClockSync,GimbalFrameParser,PoseHistory,FrameTiming}
+    capture detect_test calibrate_input test{ArmorIdentity,CameraClock,CameraTiming,ClockSync,GimbalFrameParser,PoseHistory,FrameTiming}
 echo 'RM_PASS build'
 cd build
 ctest -V --no-tests=error

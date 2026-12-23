@@ -34,18 +34,6 @@ namespace auto_aim
   // （见 tracking/ArmorTracker.cpp 的 set_target 按兵种分支）。
   const std::vector<std::string> ARMOR_NAMES = {"one", "two", "three", "four", "five", "sentry", "outpost", "base", "not_armor"};
 
-  // 打击优先级，数字越小优先级越高（1 最高）。
-  // ★但目前形同虚设：Armor::priority 从未被赋值（详见下面该字段处的说明），
-  // 且只有哨兵的 sb_track 真的按它排序，track/test_track 里那行都被注释掉了。
-  enum ArmorPriority
-  {
-    first = 1,
-    second,
-    third,
-    forth,
-    fifth
-  };
-
   // clang-format off
 const std::vector<std::tuple<Color, ArmorName, ArmorType>> armor_properties = {
   {blue, sentry, small},     {red, sentry, small},     {extinguish, sentry, small},
@@ -125,10 +113,6 @@ const std::vector<std::tuple<Color, ArmorName, ArmorType>> armor_properties = {
 
     ArmorType type;  // 大板/小板，决定 PnP 用哪组 3D 物点
     ArmorName name;  // 兵种/数字，由数字分类器给出
-    // ★这个字段从未被计算或赋值过。全仓库唯一涉及它的写操作是 tracking/TargetMotion.cpp:33 把它复制走，
-    // 没有任何地方给它算出一个值，所以读到的是未初始化内容。
-    // 加上只有 sb_track（tracking/ArmorTracker.cpp）真的按它排序，所以现在别指望用它控制打击顺序。
-    ArmorPriority priority;
     int class_id;       // YOLO 输出的类别下标（传统CV 路径不使用）
     cv::Rect box;       // YOLO 输出的检测框（传统CV 路径不使用）
     cv::Mat pattern;    // 抠出来的数字贴图，送给分类器认数字

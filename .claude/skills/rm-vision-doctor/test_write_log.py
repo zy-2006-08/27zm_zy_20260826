@@ -31,6 +31,37 @@ class WriteLogTest(unittest.TestCase):
     raw = 'RAWPROBE n=2 i=0 d=99.0000 xyz=(99,0,0)'
     pose = 'POSEPROBE i=1 d=3.1000 xyz=(3.1,0,0)'
 
+    def test_first_check_observations(self):
+        for counts, hint in [((0, 0, 0), '先查图像和检测'), ((5, 0, 0), '先查筛选'),
+                             ((5, 3, 0), '先查位置解算'), ((5, 3, 2), '不足以判断跟随'),
+                             ((0, 3, 2), '观测统计不齐')]:
+            with self.subTest(counts=counts):
+                msg = '[观测] 近2秒 10 帧, 检测非空 %d 帧, 筛后非空 %d 帧, 解算成功 %d 帧' % counts
+                self.assertIn(hint, self.render_messages(msg).split('【整体】')[0])
+        self.assertIn('观测统计不齐', self.render_messages(self.old, self.new))
+
+    def test_fit_counts(self):
+        fmt = '[观测拟合] 有目标调用 %d, 执行 %d, 通过 %d, 写入副本 %d'
+        text = self.render_messages(fmt % (10, 4, 3, 1), fmt % (5, 0, 0, 2), fmt % (1, 2, 1, 1))
+        self.assertIn('有目标调用 15，执行 4，通过 3，写入副本 3', text)
+        self.assertIn('有目标调用 0，执行 0，通过 0，写入副本 0', self.render_messages(fmt % (0, 0, 0, 0)))
+        self.assertRegex(self.render_messages(self.old), r'观测拟合 +未记录')
+
+    def test_first_check_priority(self):
+        clamp = '[pitch] 越界被限幅'
+        self.assertIn('先查行程', self.render_messages(clamp))
+        text = self.render_messages(clamp, '[对时] 相机 对齐失败，丢弃 2 帧。', '[对时] 相机 期间丢弃 3 帧')
+        self.assertIn('先查对时：日志记录丢弃 5 帧', text)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'sample.log'
+            lines = ('[2026-01-01 00:00:01.000] [warning] [对时] 相机 期间丢弃 3 帧\n'
+                     '[2026-01-01 00:00:02.000] [warning] [Gimbal] Failed to write serial: test\n')
+            path.write_text(lines, encoding='utf-8')
+            self.assertIn('先查通信', '\n'.join(render(read_log(path), path)))
+            path.write_text(lines + '[2026-01-01 00:00:03.000] [error] first\n'
+                            '[2026-01-01 00:00:04.000] [critical] later\n', encoding='utf-8')
+            self.assertIn('先查第一条错误：00:00:03 first', '\n'.join(render(read_log(path), path)))
+
     def test_old_observations(self):
         text = self.render_messages(self.old, self.raw)
         self.assertRegex(text, r'筛后非空 +20/50 帧（40%）')
@@ -97,6 +128,7 @@ class WriteLogTest(unittest.TestCase):
         self.assertIn('完整写入 2，非零短写 1，零字节 1，异常 1，结果未知 5 帧', text)
         self.assertIn('是否超时、电控是否接收或采用均未知', text)
         self.assertIn('主机写入异常或不完整', text)
+        self.assertIn('先查通信：主机有 3 次', text)
 
     def test_inconsistent_counts(self):
         text = self.summary('本周期尝试写 1 帧, mode!=0 占 100% (1 帧), 主机完整写入 1, 非零短写 0, 零字节 0, 异常 1')

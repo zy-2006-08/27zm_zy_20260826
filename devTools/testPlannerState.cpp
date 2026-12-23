@@ -30,7 +30,6 @@ int main(int argc, char ** argv)
   auto observation = [](ArmorName name) {
     Armor a(10, 0.99f, {1, 1, 50, 20}, {{1, 1}, {51, 1}, {51, 21}, {1, 21}});
     a.name = name;
-    a.priority = ArmorPriority::third;
     a.xyz_in_world = {4.5, 0., .3};
     a.ypr_in_world.setZero();
     a.ypd_in_world = tools::xyz2ypd(a.xyz_in_world);
@@ -102,14 +101,51 @@ int main(int argc, char ** argv)
     if (fd < 0) return 1;
     close(fd);
     struct Cleanup { const char * path; ~Cleanup() { unlink(path); } } cleanup{path};
-    auto tracker = [&](const char * overrides) {
+    auto tracker = [&](const char * overrides, const char * color = "blue") {
       std::ofstream file(path);
       file.exceptions(std::ios::failbit | std::ios::badbit);
-      file << "enemy_color: blue\nmin_detect_count: 5\nmax_temp_lost_count: 11\n"
+      file << "enemy_color: " << color << "\nmin_detect_count: 5\nmax_temp_lost_count: 11\n"
               "outpost_max_temp_lost_count: 75\n" << overrides;
       file.close();
       return Tracker(path, &solver);
     };
+    for (const char * key : retired_tracker_keys)
+    {
+      bool rejected = false;
+      try { tracker((std::string(key) + ": 1\n").c_str()); }
+      catch (const std::invalid_argument & e) { rejected = std::string(e.what()).find(key) != std::string::npos; }
+      check(rejected, key);
+    }
+    auto red = observation(ArmorName::three);
+    red.color = Color::red;
+    auto blue = observation(ArmorName::four);
+    blue.color = Color::blue;
+    auto standard = tracker("", "auto");
+    std::list<Armor> both{red, blue};
+    const auto main_first = standard.track(both, start, TrackSample{0, 0});
+    check(!main_first.empty() && main_first.front().name == red.name && both.size() == 1,
+          "infantry auto color 0 keeps red");
+    std::list<Armor> change{red, blue};
+    const auto switched = standard.track(change, start + 20ms, TrackSample{1, 1});
+    check(!switched.empty() && !main_first.empty() && switched.front().name == blue.name &&
+          switched.front().track_id() != main_first.front().track_id(), "mode 0 to 1 replaces a different target");
+    auto missing = tracker("");
+    check(missing.track(change, start, std::nullopt).empty() && missing.test_track(change, start).empty() &&
+          !missing.test_track(change, start + 20ms).empty(), "missing sample consumes its timestamp across entries");
+    blue.center = {720, 540};
+    auto farther = red;
+    farther.color = Color::blue;
+    std::list<Armor> pair{farther, blue};
+    const auto by_distance = tracker("").track(pair, start, TrackSample{1, 0});
+    check(!by_distance.empty() && by_distance.front().name == blue.name, "infantry sorts by image-center distance");
+    for (const auto name : {one, two, three, four, five, sentry, outpost, base})
+    {
+      std::list<Armor> input{observation(name)};
+      input.front().color = Color::blue;
+      input.front().type = yolov8_type(name, false);
+      const auto tracked = tracker("").track(input, start, TrackSample{1, 0});
+      check(!tracked.empty() && tracked.front().name == name, ARMOR_NAMES.at(name).c_str());
+    }
     auto acquire = [&](Tracker & tr, Clock::time_point t) {
       std::list<Armor> armors{observation(ArmorName::three)};
       armors.front().color = Color::blue;
@@ -153,15 +189,13 @@ int main(int argc, char ** argv)
           recovered.front().track_id() == steady.front().track_id() &&
           recovered.front().last_measurement() == start + 140ms, "valid pose resumes the same track");
 
-    for (int entry = 0; entry < 3; ++entry)
+    for (bool offline : {false, true})
     {
       auto ordered = tracker("");
       auto feed = [&](Clock::time_point t) {
         std::list<Armor> armors{observation(ArmorName::three)};
         armors.front().color = Color::blue;
-        if (entry == 0) return ordered.track(armors, t, TrackSample{1, 0});
-        if (entry == 1) return ordered.sb_track(armors, t, TrackSample{0, 0});
-        return ordered.test_track(armors, t);
+        return offline ? ordered.test_track(armors, t) : ordered.track(armors, t, TrackSample{1, 0});
       };
       const auto first_frame = feed(start);
       const auto duplicate = feed(start);
@@ -169,11 +203,10 @@ int main(int argc, char ** argv)
       const auto replay = feed(start);
       const auto next = feed(start + 20ms);
       check(duplicate.empty() && older.empty() && replay.empty() && !first_frame.empty() && !next.empty() &&
-            next.front().track_id() == first_frame.front().track_id() && ordered.get_update_count() == 1 &&
+            next.front().track_id() == first_frame.front().track_id() && next.front().update_count_ == 1 &&
             next.front().last_measurement() == start + 20ms && ordered.state() == "detecting",
-            entry == 0 ? "track rejects duplicate and older frames without rewinding" :
-            entry == 1 ? "sb_track rejects duplicate and older frames without rewinding" :
-                         "test_track rejects duplicate and older frames without rewinding");
+            offline ? "test_track rejects duplicate and older frames without rewinding" :
+                      "track rejects duplicate and older frames without rewinding");
     }
 
     auto invalid_state = observation(ArmorName::three);
@@ -196,16 +229,114 @@ int main(int argc, char ** argv)
     check(rejected("[1,0,0,0,1,0,0,0,-1]"), "reject mirrored calibration");
     check(rejected("[0,0,0,0,0,0,0,0,0]"), "reject degenerate calibration");
 
-    auto rejected_weights = [&](const char * key, const char * weights) {
+    auto rejected_setting = [&](const char * key, const char * value) {
       auto yaml = YAML::LoadFile(config);
-      yaml[key] = YAML::Load(weights);
+      yaml[key] = YAML::Load(value);
       std::ofstream(path) << yaml;
       try { Planner invalid_planner(path); }
       catch (const YAML::BadConversion &) { return true; }
+      catch (const std::invalid_argument &) { return true; }
       return false;
     };
-    check(rejected_weights("Q_yaw", "[1]"), "reject undersized yaw state weights");
-    check(rejected_weights("R_pitch", "[1,2]"), "reject oversized pitch input weights");
+    check(rejected_setting("mpc_Q", "[1]"), "reject undersized state weights");
+    check(rejected_setting("mpc_R", "[1,2]"), "reject oversized input weights");
+    check(rejected_setting("Q_yaw", "[1,0]"), "reject retired axis weights");
+    check(rejected_setting("low_speed_yaw_step_limit_deg", "0.05"), "reject per-call step setting");
+    check(rejected_setting("yaw_slew_rate_deg_s", "0") && rejected_setting("yaw_slew_rate_deg_s", ".nan"),
+          "reject invalid yaw slew rate");
+    check(rejected_setting("yaw_feedforward_limit_deg_s", "-1"), "reject negative feedforward limit");
+    check(rejected_setting("obs_fit_enable", "invalid"), "reject malformed optional flag");
+    check(rejected_setting("trans_accel_gain", "1.0"), "reject retired acceleration path");
+    check(rejected_setting("high_speed_delay_time", "0.03"), "reject retired speed delay");
+    check(rejected_setting("decision_delay_slope", ".nan"), "reject non-finite decision delay");
+    check(rejected_setting("decision_delay_floor", "-0.01"), "reject negative decision delay floor");
+
+    const auto yaml = YAML::LoadFile(config);
+    const DecisionDelay delay{yaml["decision_delay_intercept"].as<double>(), yaml["decision_delay_slope"].as<double>(),
+                              yaml["decision_delay_floor"].as<double>()};
+    for (double d : {0., 2., 3., 4., 8., 13., 20.})
+    {
+      const double previous = .030 + std::max(0., .055 + (d - 2.) / 2. * (.045 - .055));
+      check(std::abs(delay.at(d) - previous) < 1e-12, "decision delay retains interpolation, extrapolation and floor");
+    }
+
+    // 同一份观测强制分到不同转速档，隔离状态门限与真实运动的影响。
+    auto forced = YAML::LoadFile(config);
+    forced["spin_enter_high"] = 0.;
+    forced["spin_exit_high"] = 0.;
+    std::ofstream(path) << forced;
+    Planner normal(config), high_mode(path);
+    auto angled = observation(ArmorName::three);
+    angled.ypr_in_world[0] = .55;
+    Target t(angled, start, .23, 4, Eigen::VectorXd::Ones(11));
+    const auto slow = sample(normal, t, 0);
+    const auto fast = sample(high_mode, t, 0);
+    check(slow.control && fast.control && normal.debug_xyza.isApprox(high_mode.debug_xyza) &&
+          slow.yaw == fast.yaw && slow.pitch == fast.pitch && slow.yaw_vel == fast.yaw_vel &&
+          slow.pitch_vel == fast.pitch_vel && slow.yaw_acc == fast.yaw_acc && slow.pitch_acc == fast.pitch_acc,
+          "spin mode alone cannot replace the selected plate or MPC motion");
+    t.shift_center(0, .5, 0, 0);
+    const auto slow_step = sample(normal, t, 5);
+    const auto fast_step = sample(high_mode, t, 5);
+    const double step = forced["yaw_slew_rate_deg_s"].as<double>() * .005 / 57.3;
+    check(slow_step.control && fast_step.control && slow_step.yaw == fast_step.yaw &&
+          std::abs(slow_step.yaw - slow.yaw - step) < 1e-6 && slow_step.yaw_vel == 0 &&
+          fast_step.yaw_vel == 0 && slow_step.yaw_acc == 0 && fast_step.yaw_acc == 0,
+          "both modes bound the same horizontal step and clear feedforward");
+    const auto duplicate = sample(normal, t, 5);
+    const auto earlier = sample(normal, t, 3);
+    check(duplicate.yaw == slow_step.yaw && earlier.yaw == slow_step.yaw && earlier.yaw_vel == 0 && earlier.yaw_acc == 0,
+          "no new yaw budget on repeated or backwards time");
+    const auto next = sample(normal, t, 15);
+    const auto split = sample(normal, t, 25);
+    const auto whole = sample(high_mode, t, 25);
+    check(next.control && split.control && whole.control && std::abs(next.yaw - slow_step.yaw - 2 * step) < 1e-6 &&
+          std::abs(whole.yaw - fast_step.yaw - 4 * step) < 1e-6 && std::abs(split.yaw - whole.yaw) < 1e-6,
+          "two 10 ms steps and one 20 ms step give the same bounded yaw travel");
+    const auto resumed = sample(high_mode, t, 250);
+    check(resumed.control && resumed.yaw > whole.yaw + 45 * step, "long gap resets the horizontal step reference");
+    t.shift_center(0, 0, 1., 0);
+    check(sample(normal, t, 255).control && sample(high_mode, t, 255).control &&
+          normal.debug_fire_trans_ && !high_mode.debug_fire_trans_,
+          "the common motion state still distinguishes translation from fast spin");
+  }
+  {
+    Planner fit(config), baseline(config);
+    auto moving = first;
+    moving.shift_center(0, 0, 1., 0);
+    // 同一条 EKF 轨迹，只改变观测里的横向速度。9 点覆盖 160 ms，避开窗口边界。
+    auto history = [&](double vy) {
+      auto t = moving;
+      for (int ms = -160; ms <= 0; ms += 20)
+        t.obs_hist.push_back({start + std::chrono::milliseconds(ms), 4.5 + ms * .001, vy * ms * .001});
+      return t;
+    };
+    const auto valid = history(.5);
+    const auto plain = sample(baseline, moving, 0);
+    check(plain.control && !baseline.debug_obs_fit_solved_ && !baseline.debug_obs_fit_raw_ok_ &&
+          !baseline.debug_obs_fit_used_, "no history skips observation fit");
+    const auto cold = sample(fit, valid, 0);
+    check(cold.control && fit.debug_obs_fit_solved_ && fit.debug_obs_fit_raw_ok_ &&
+          !fit.debug_obs_fit_used_ && fit.debug_obs_fit_raw_.y() > .01 && fit.debug_obs_fit_applied_.isZero() &&
+          cold.target_yaw == plain.target_yaw, "first accepted fit does not change target yaw");
+
+    const auto rejected = sample(baseline, history(5.), 10);
+    check(rejected.control && baseline.debug_obs_fit_solved_ && !baseline.debug_obs_fit_raw_ok_ &&
+          !baseline.debug_obs_fit_used_, "excessive shift rejected after solving");
+    const auto corrected = sample(fit, valid, 10);
+    const double dy = fit.debug_obs_fit_applied_.y();
+    check(corrected.control && fit.debug_obs_fit_solved_ && fit.debug_obs_fit_raw_ok_ && fit.debug_obs_fit_used_ &&
+          dy > .01 && std::abs(fit.debug_xyza.y() - baseline.debug_xyza.y() - dy) < 1e-6,
+          "accepted correction reaches the predicted plate on the planning copy");
+    check(std::abs(corrected.target_yaw - rejected.target_yaw) > 1e-4, "correction changes public target yaw");
+    check(sample(fit, valid, 230).control && fit.debug_obs_fit_raw_ok_ && !fit.debug_obs_fit_used_ &&
+          fit.debug_obs_fit_applied_.isZero(), "first fit after a long gap is not applied");
+    auto switched = valid;
+    switched.last_id = (valid.last_id + 1) % 4;
+    check(sample(fit, switched, 240).control && fit.debug_obs_fit_raw_ok_ && !fit.debug_obs_fit_used_ &&
+          fit.debug_obs_fit_applied_.isZero(), "first fit on another plate is not applied");
+    check(!sample(fit, std::nullopt, 250).control && !fit.debug_obs_fit_solved_ &&
+          !fit.debug_obs_fit_raw_ok_ && !fit.debug_obs_fit_used_, "missing target clears all fit flags");
   }
   Planner p(config);
   const auto initial = sample(p, first, 0);
@@ -258,6 +389,17 @@ int main(int argc, char ** argv)
 
   Planner tower(config);
   const Target pending = make_target(ArmorName::outpost);
+  auto heights = pending;
+  heights.tower_armor_hs[0] = {true, 0.};
+  for (int sign : {-1, 1})
+  {
+    auto height = [&](double dz) {
+      heights.tower_armor_hs[1] = {true, sign * dz};
+      return heights.h_armor_xyz(heights.ekf_x(), 1).z();
+    };
+    check(std::abs(height(.05) - .3) < 1e-9 && std::abs(height(.16) - (.3 + sign * .1)) < 1e-9 &&
+          std::abs(height(.17) - (.3 + sign * .2)) < 1e-9, "outpost height steps use strict thresholds");
+  }
   sample(tower, pending, 0);
   check(!sample(tower, pending, 60).fire, "unready outpost remains inhibited");
   check(!sample(tower, first, 65).fire, "switch from outpost requires new confirmation");

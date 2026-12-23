@@ -3,7 +3,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <numeric>
-#include <tuple>
+#include <stdexcept>
 
 #include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
@@ -21,13 +21,15 @@ namespace auto_aim
   Tracker::Tracker(const std::string & config_path, Solver * solver)
   : solver_{solver}, detect_count_(0), temp_lost_count_(0), state_{"lost"}
   {
-    auto yaml = YAML::LoadFile(config_path);
-    enemy_color_str_ = yaml["enemy_color"].as<std::string>();
-    enemy_color_ = (enemy_color_str_ == "red") ? Color::red : Color::blue;
+    const auto yaml = YAML::LoadFile(config_path);
+    for (const auto * key : retired_tracker_keys)
+      if (yaml[key]) throw std::invalid_argument(std::string("AutoAim: retired tracker key: ") + key);
+    const auto color = yaml["enemy_color"].as<std::string>();
+    auto_color_ = color == "auto";
+    enemy_color_ = color == "red" ? Color::red : Color::blue;
     min_detect_count_ = yaml["min_detect_count"].as<int>();
     max_temp_lost_count_ = yaml["max_temp_lost_count"].as<int>();
     outpost_max_temp_lost_count_ = yaml["outpost_max_temp_lost_count"].as<int>();
-    normal_temp_lost_count_ = max_temp_lost_count_;
 
     // 空窗后转速修正限幅, 可选键, 缺省关闭 = 原行为。
     if (yaml["ekf_gap_vyaw_limit"]) gap_vyaw_cfg_.enable = yaml["ekf_gap_vyaw_limit"].as<bool>();
@@ -36,244 +38,74 @@ namespace auto_aim
     if (yaml["ekf_vyaw_q"]) gap_vyaw_cfg_.vyaw_q = yaml["ekf_vyaw_q"].as<double>();
     if (yaml["ekf_trans_q"]) gap_vyaw_cfg_.trans_q = yaml["ekf_trans_q"].as<double>();
     if (gap_vyaw_cfg_.trans_q > 0) tools::logger()->warn("[Tracker] 平移过程噪声 v1 覆盖为 {:.0f}(原 100)", gap_vyaw_cfg_.trans_q);
-    if (yaml["ekf_angle_r_scale"]) gap_vyaw_cfg_.angle_r_scale = yaml["ekf_angle_r_scale"].as<double>();
-    if (yaml["ekf_angle_r_max_vyaw"]) gap_vyaw_cfg_.angle_r_max_vyaw = yaml["ekf_angle_r_max_vyaw"].as<double>();
-    if (yaml["ekf_angle_r_warmup"]) gap_vyaw_cfg_.angle_r_warmup = yaml["ekf_angle_r_warmup"].as<int>();
-    if (yaml["ekf_angle_r_gate_deg"]) gap_vyaw_cfg_.angle_r_gate = yaml["ekf_angle_r_gate_deg"].as<double>() / 57.3;
-    if (yaml["ekf_angle_r_bypass_frames"]) gap_vyaw_cfg_.angle_r_bypass_frames = yaml["ekf_angle_r_bypass_frames"].as<int>();
-    if (yaml["ekf_angle_r_min_vyaw"]) gap_vyaw_cfg_.angle_r_min_vyaw = yaml["ekf_angle_r_min_vyaw"].as<double>();
-    if (gap_vyaw_cfg_.angle_r_scale != 1.0)
-      tools::logger()->warn("[Tracker] 板朝向观测噪声放大 x{:.0f} (仅 |vyaw|<{:.1f} rad/s)", gap_vyaw_cfg_.angle_r_scale, gap_vyaw_cfg_.angle_r_max_vyaw);
     if (gap_vyaw_cfg_.vyaw_q > 0) tools::logger()->warn("[Tracker] 转速过程噪声 v2 覆盖为 {:.0f}(原 400)", gap_vyaw_cfg_.vyaw_q);
     if (gap_vyaw_cfg_.enable)
       tools::logger()->warn("[Tracker] 空窗后转速限幅开启: 空窗>{:.0f}ms 时 vyaw 单帧修正限 ±{:.2f} rad/s", gap_vyaw_cfg_.gap_s * 1e3, gap_vyaw_cfg_.max_dvyaw);
 
-    last_cam_is_short = true;
   }
 
   std::string Tracker::state() const { return state_; }
 
-  // 三个入口不能互换：仅 sb_track 按优先级排序，auto 颜色映射与 track 相反；
-  // 仅 track 处理模式切换；test_track 不接收状态样本。
-  bool Tracker::begin_frame(std::chrono::steady_clock::time_point t, bool has_sample)
+  std::list<Target> Tracker::track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
+                                  std::optional<TrackSample> sample, bool cam_is_short)
   {
-    // 回放首帧可能早于构造时刻；只与本实例上次收到的帧比较。
-    if (last_timestamp_ && t <= *last_timestamp_) return false;
+    return track_frame(armors, t, sample, cam_is_short, Entry::standard);
+  }
+
+  std::list<Target> Tracker::test_track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
+                                       bool cam_is_short)
+  {
+    return track_frame(armors, t, std::nullopt, cam_is_short, Entry::test);
+  }
+
+  std::list<Target> Tracker::track_frame(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
+                                        std::optional<TrackSample> sample, bool cam_is_short, Entry entry)
+  {
+    // 缺状态的帧也占用时间戳，重放不能让时间倒退。
+    if (last_timestamp_ && t <= *last_timestamp_) return {};
     const double dt = last_timestamp_ ? tools::delta_time(t, *last_timestamp_) : 0.;
     last_timestamp_ = t;
-    if (!has_sample)
+    if (entry != Entry::test && !sample)
     {
       tools::logger()->error("[Tracker] 缺少跟踪状态样本");
-      return false;
+      return {};
     }
     if (state_ != "lost" && dt > 0.1)
     {
       tools::logger()->warn("[Tracker] Large dt: {:.3f}s", dt);
       state_ = "lost";
     }
-    return true;
-  }
 
-  std::list<Target> Tracker::sb_track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
-                                     std::optional<TrackSample> sample, bool cam_is_short, bool use_enemy_color)
-  {
-    if (!begin_frame(t, sample.has_value())) return {};
-    if (enemy_color_str_ == "auto") enemy_color_ = (sample->enemy_color == 0) ? Color::blue : Color::red;
+    if (auto_color_ && sample) enemy_color_ = sample->enemy_color == 0 ? Color::red : Color::blue;
     target_.cam_is_short = cam_is_short;
-    // 过滤掉非我方装甲板
-    armors.remove_if([&](const auto_aim::Armor & a) { return a.color != enemy_color_; });
-
-    // 过滤前哨站顶部装甲板
-    // armors.remove_if([this](const auto_aim::Armor & a) {
-    //   return a.name == ArmorName::outpost &&
-    //          solver_.oupost_reprojection_error(a, 27.5 * CV_PI / 180.0) <
-    //            solver_.oupost_reprojection_error(a, -15 * CV_PI / 180.0);
-    // });
-
-    // 优先选择靠近图像中心的装甲板
+    armors.remove_if([&](const Armor & a) { return a.color != enemy_color_; });
     armors.sort(closer_to_image_center);
 
-    // 按优先级排序，优先级最高在首位(优先级越高数字越小，1的优先级最高)
-    armors.sort([](const auto_aim::Armor & a, const auto_aim::Armor & b) { return a.priority < b.priority; });
-
-    bool found;
-    if (state_ == "lost")
+    const bool switched = sample && last_mode_was_zero_ && sample->mode == 1;
+    const bool replace = switched && state_ != "lost" && !armors.empty() &&
+      (target_.name != armors.front().name || target_.armor_type != armors.front().type);
+    const bool found = state_ == "lost" || replace ? set_target(armors, t) : update_target(armors, t);
+    if (replace)
     {
-      found = set_target(armors, t);
+      state_ = "detecting";
+      detect_count_ = 1;
     }
-
-    else
-    {
-      found = update_target(armors, t);
-    }
-
+    if (sample) last_mode_was_zero_ = sample->mode == 0;
     state_machine(found);
-
-    // 发散检测
-    if (state_ != "lost" && target_.diverged())
+    if (state_ == "lost") return {};
+    if (target_.diverged())
     {
-      tools::logger()->debug("[Tracker] Target diverged!");
       state_ = "lost";
       return {};
     }
-
-    if (std::accumulate(target_.ekf().recent_nis_failures.begin(), target_.ekf().recent_nis_failures.end(), 0) >= (0.4 * target_.ekf().window_size))
+    const auto & ekf = target_.ekf();
+    if (std::accumulate(ekf.recent_nis_failures.begin(), ekf.recent_nis_failures.end(), 0) >= 0.4 * ekf.window_size)
     {
       tools::logger()->debug("[Target] Bad Converge Found!");
       state_ = "lost";
       return {};
     }
-
-    if (state_ == "lost") return {};
-
-    std::list<Target> targets = {target_};
-    return targets;
-  }
-
-  std::list<Target> Tracker::track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t,
-                                  std::optional<TrackSample> sample, bool cam_is_short, bool use_enemy_color)
-  {
-    if (!begin_frame(t, sample.has_value())) return {};
-    if (enemy_color_str_ == "auto") enemy_color_ = (sample->enemy_color == 0) ? Color::red : Color::blue;
-    target_.cam_is_short = cam_is_short;
-    // 过滤掉非我方装甲板
-    armors.remove_if([&](const auto_aim::Armor & a) { return a.color != enemy_color_; });
-
-    // 过滤前哨站顶部装甲板
-    // armors.remove_if([this](const auto_aim::Armor & a) {
-    //   return a.name == ArmorName::outpost &&
-    //          solver_.oupost_reprojection_error(a, 27.5 * CV_PI / 180.0) <
-    //            solver_.oupost_reprojection_error(a, -15 * CV_PI / 180.0);
-    // });
-
-    // 优先选择靠近图像中心的装甲板
-    armors.sort(closer_to_image_center);
-
-    // 按优先级排序，优先级最高在首位(优先级越高数字越小，1的优先级最高)
-    // armors.sort(
-    //   [](const auto_aim::Armor & a, const auto_aim::Armor & b) { return a.priority < b.priority; });
-
-    bool found = 0;
-
-    const bool mode_switch_0to1 = last_mode_was_zero_ && sample->mode == 1;
-    //按下右键时，mouse为1则跟随上一次的目标，不按则瞄准最近的装甲板
-    if (!mode_switch_0to1)
-    {
-      if (state_ == "lost")
-      {
-        found = set_target(armors, t);
-        // tools::logger()->debug("按下右键，只选择正在跟踪的装甲板，跳过其他兵种，直至丢跟踪，初始化跟踪类型为 {}", ARMOR_NAMES[armors.front().name]);
-      }
-      else
-      {
-        found = update_target(armors, t);
-      }
-    }
-    else
-    {
-      if (state_ == "lost")
-      {
-        found = set_target(armors, t);
-      }
-      else
-      {
-        if (
-          armors.empty() ||
-          (target_.name == armors.front().name && target_.armor_type == armors.front().type))
-        {
-          found = update_target(armors, t);
-        }
-        else
-        {
-          found = set_target(armors, t);
-          state_ = "detecting";
-          detect_count_ = 1;
-          // tools::logger()->debug("不按右键，默认选中离图像中心最近的兵种，切换至： {}, 跟踪器重置, 置信度:{:.3f}", ARMOR_NAMES[armors.front().name],armors.front().confidence );
-        }
-      }
-    }
-    last_mode_was_zero_ = (sample->mode == 0);
-    // found = set_target(armors, t);
-
-    state_machine(found);
-
-    // 发散检测
-    if (state_ != "lost" && target_.diverged())
-    {
-      // tools::logger()->debug("[Tracker] Target diverged!");
-      state_ = "lost";
-      return {};
-    }
-
-    if (std::accumulate(target_.ekf().recent_nis_failures.begin(), target_.ekf().recent_nis_failures.end(), 0) >= (0.4 * target_.ekf().window_size))
-    {
-      tools::logger()->debug("[Target] Bad Converge Found!");
-      state_ = "lost";
-      return {};
-    }
-
-    if (state_ == "lost") return {};
-
-    std::list<Target> targets = {target_};
-    return targets;
-  }
-
-  std::list<Target> Tracker::test_track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t, bool cam_is_short, bool use_enemy_color)
-  {
-    if (!begin_frame(t, true)) return {};
-    target_.cam_is_short = cam_is_short;
-    // 过滤掉非我方装甲板
-    armors.remove_if([&](const auto_aim::Armor & a) { return a.color != enemy_color_; });
-
-    // 过滤前哨站顶部装甲板
-    // armors.remove_if([this](const auto_aim::Armor & a) {
-    //   return a.name == ArmorName::outpost &&
-    //          solver_.oupost_reprojection_error(a, 27.5 * CV_PI / 180.0) <
-    //            solver_.oupost_reprojection_error(a, -15 * CV_PI / 180.0);
-    // });
-
-    // 优先选择靠近图像中心的装甲板
-    armors.sort(closer_to_image_center);
-
-    // 按优先级排序，优先级最高在首位(优先级越高数字越小，1的优先级最高)
-    // armors.sort(
-    //   [](const auto_aim::Armor & a, const auto_aim::Armor & b) { return a.priority < b.priority; });
-
-    bool found = 0;
-
-    if (state_ == "lost")
-    {
-      found = set_target(armors, t);
-      // tools::logger()->debug("按下右键，只选择正在跟踪的装甲板，跳过其他兵种，直至丢跟踪，初始化跟踪类型为 {}", ARMOR_NAMES[armors.front().name]);
-    }
-    else
-    {
-      found = update_target(armors, t);
-    }
-
-    // found = set_target(armors, t);
-
-    state_machine(found);
-
-    // 发散检测
-    if (state_ != "lost" && target_.diverged())
-    {
-      // tools::logger()->debug("[Tracker] Target diverged!");
-      state_ = "lost";
-      return {};
-    }
-
-    if (std::accumulate(target_.ekf().recent_nis_failures.begin(), target_.ekf().recent_nis_failures.end(), 0) >= (0.4 * target_.ekf().window_size))
-    {
-      tools::logger()->debug("[Target] Bad Converge Found!");
-      state_ = "lost";
-      return {};
-    }
-
-    if (state_ == "lost") return {};
-
-    std::list<Target> targets = {target_};
-    return targets;
+    return {target_};
   }
 
   // ============================================================================
@@ -337,19 +169,13 @@ namespace auto_aim
       else
       {
         temp_lost_count_++;
-        if (target_.name == ArmorName::outpost)
-          //前哨站的temp_lost_count需要设置的大一些
-          max_temp_lost_count_ = outpost_max_temp_lost_count_;
-        else
-          max_temp_lost_count_ = normal_temp_lost_count_;
-
-        if (temp_lost_count_ > max_temp_lost_count_) state_ = "lost";
+        const int limit = target_.name == ArmorName::outpost ? outpost_max_temp_lost_count_ : max_temp_lost_count_;
+        if (temp_lost_count_ > limit) state_ = "lost";
       }
     }
   }
 
-  // 新建跟踪目标（从 lost 起手时调用）。取排序后的第一块板（离图像中心最近的那块），
-  // 解算它，然后按兵种构造 Target。
+  // 初次建轨或切换模式时，解算入口排序后的第一块板，按兵种构造 Target。
   //
   // 【构造参数的含义 —— 理解各兵种差异的关键】Target(armor, t, r, armor_num, P0_dig)：
   //   r         旋转中心到装甲板的初始半径【米】。普通车 0.2、前哨站 0.2765、基地 0.3205。
@@ -411,10 +237,6 @@ namespace auto_aim
   {
     target_.predict(t);
 
-    bool found = false;
-
-    // 由于 armors 在 track/sb_track 中已经按距离图像中心的远近排序
-    // 遍历找到的第一个匹配目标的装甲板，即为视野中最居中、畸变最小的装甲板
     for (auto & armor : armors)
     {
       if (armor.name == target_.name && armor.type == target_.armor_type)
@@ -422,12 +244,11 @@ namespace auto_aim
         solver_->solve(armor);
         if (!armor.pose_valid) return false;
         target_.update(armor);
-        found = true;
-        break;  // 找到最优匹配后立即退出
+        return true;
       }
     }
 
-    return found;
+    return false;
   }
 
 }  // namespace auto_aim

@@ -13,6 +13,7 @@ SKILLS = HERE.parent
 
 
 def offline():
+    subprocess.run([sys.executable, '-B', 'devTools/testSerialMonitor.py'], check=True)
     for skill in ('rm-time-check', 'rm-bench-check', 'rm-vision-qa', 'rm-vision-doctor'):
         subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', str(SKILLS / skill)], check=True)
     # 在临时副本试打补丁，源码变化破坏隔离时，在 SSH 前失败。
@@ -99,7 +100,7 @@ def linux_checks(log):
              ('RM_PASS safety', '安全专项'), ('spvision: Stopped', '虚拟机关机')]
     checks = [(label, lines.count(marker) == 1) for marker, label in steps]
     passed = re.findall(r'^\s*\d+/\d+ Test +#\d+: (\w+) [ .]+Passed\b', log, re.M)
-    for name in ('ConfigValidation', 'WriteDiagnostics', 'Publication', 'PlannerState'):
+    for name in ('ConfigValidation', 'WriteDiagnostics', 'Publication', 'PlannerState', 'ArmorIdentity'):
         checks.append((name, passed.count(name) == 1))
     return checks
 

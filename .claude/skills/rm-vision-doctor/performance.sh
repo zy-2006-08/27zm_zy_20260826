@@ -21,7 +21,7 @@ fi
 [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ && $sn =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || exit 2
 ssh_cmd=(ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes -oConnectTimeout=8 -oServerAliveInterval=5 -oServerAliveCountMax=2 "$host")
 if [[ $1 == prepare ]]; then
-  git ls-files -z -- CMakeLists.txt hardware vision tools calibration configs/AutoAim.yaml src assets/{tiny_resnet.onnx,yolov8.xml,yolov8.bin} >"$out/list"
+  python3 -B devTools/snapshot_files.py CMakeLists.txt hardware vision tools calibration configs/AutoAim.yaml src assets/{tiny_resnet.onnx,yolov8.xml,yolov8.bin} >"$out/list"
   tar --no-xattrs -czf "$out/src.tgz" --null -T "$out/list" "$skill/Measure.cpp" "$skill/performance.py"
   temp=$("${ssh_cmd[@]}" 'test "$(uname -m)" = aarch64 && mktemp -d /tmp/rm-trt.XXXXXXXXXX' </dev/null)
   [[ $temp =~ ^/tmp/rm-trt\.[a-zA-Z0-9]{10}$ ]] || exit 3

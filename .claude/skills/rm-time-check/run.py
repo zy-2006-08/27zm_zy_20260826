@@ -3,12 +3,15 @@ import argparse
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tarfile
 import tempfile
 
 from check import check
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2] / 'devTools'))
+from snapshot_files import snapshot
 
 
 def motion_copy(file, folder):
@@ -54,9 +57,9 @@ def motion_copy(file, folder):
 
 
 def bundle(path, sn, port, motion=False):
-    sources = subprocess.check_output(['git', 'ls-files', 'hardware', 'tools'], text=True).splitlines()
-    sources += ['src/FrameTiming.hpp'] + ['devTools/test' + name + '.cpp' for name in
-                ('CameraClock', 'CameraTiming', 'ClockSync', 'GimbalFrameParser', 'PoseHistory', 'FrameTiming')]
+    sources = snapshot(['hardware', 'tools'])
+    tests = ['src/FrameTiming.hpp'] + ['devTools/test' + name + '.cpp' for name in
+             ('CameraClock', 'CameraTiming', 'ClockSync', 'GimbalFrameParser', 'PoseHistory', 'FrameTiming')]
     config = Path('configs/AutoAim.yaml').read_text()
     if motion:
         config, count = re.subn('^camera_name:.*$', 'camera_name: "hikrobot"', config, flags=re.M)
@@ -70,10 +73,10 @@ def bundle(path, sn, port, motion=False):
     copy = path.parent / 'AutoAim.yaml'
     copy.write_text(config)
     with tarfile.open(path, 'w:gz') as archive:
-        for file in sources:
+        for file in sources + tests:
             if not file.endswith(('.h', '.hpp', '.cpp', '.cc', '.so', 'CMakeLists.txt')):
                 continue
-            if Path(file).is_symlink() or not Path(file).is_file() or Path(file).resolve() != Path.cwd() / file:
+            if file in tests and (not Path(file).is_file() or Path(file).resolve() != Path.cwd() / file):
                 raise ValueError('拒绝打包非普通文件: ' + file)
             if motion and file in ('hardware/gimbal/gimbal.cpp', 'hardware/hikrobot/hikrobot.cpp'):
                 archive.add(motion_copy(file, path.parent), file)

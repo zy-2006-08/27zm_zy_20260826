@@ -7,7 +7,6 @@ cmake_minimum_required(VERSION 3.16)
 #   - daheng   : 大恒工业相机 (Daheng Galaxy)
 #   - hikrobot : 海康工业相机 (HikRobot MVS)
 #   - camera   : 相机统一接口, 按 YAML 的 camera_name 分发到上面两家
-#   - cboard   : C 板 CAN 通信 (被 vision/aimer.hpp 间接依赖)
 #   - gimbal   : 云台串口通信 (上场程序实际使用的链路)
 # ============================================================
 
@@ -27,7 +26,6 @@ add_library(io STATIC
     daheng/daheng.cpp
     hikrobot/hikrobot.cpp
     camera.cpp
-    cboard.cpp
     gimbal/gimbal.cpp
 )
 

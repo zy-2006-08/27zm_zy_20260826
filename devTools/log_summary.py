@@ -70,6 +70,30 @@ def mean_and_peak(r: Report, total: Window, pick: Callable[[Window], Avg], unit:
     return f"平均 {num(pick(total).mean())} {unit}，最高 {max(peaks):.1f} {unit}（按 1 秒平均）"
 
 
+def first_check(r: Report, total: Window) -> str:
+    """只给有证据的排查入口，不把缺少日志当成零，也不猜参数。"""
+    if r.first_error:
+        return f"先查第一条错误：{cut(r.first_error, 110)}"
+    if r.write_error:
+        return f"先查通信：主机串口写入失败。原日志：{cut(r.write_error, 110)}"
+    incomplete = total.short_writes + total.zero_bytes + total.exceptions
+    if incomplete:
+        return f"先查通信：主机有 {incomplete} 次写入异常或不完整。按下方时间表查同一时段的串口错误，先别调跟随。"
+    if r.dropped:
+        return f"先查对时：日志记录丢弃 {r.dropped} 帧。对照同一时段的帧映射、姿态可用性和时间戳，不能直接判为相机故障。"
+    if r.pitch_clamps:
+        return f"先查行程：记录到 {r.pitch_clamps} 次俯仰限幅。核对坐标方向、零点和机械范围，不要放宽限位。"
+    if not total.obs_total or total.filtered_total != total.obs_total:
+        return "观测统计不齐：请用单次运行中包含完整 [观测] 周期的新日志。旧日志或缺记录不能当成零。"
+    if not total.det_hit:
+        return "先查图像和检测：这些周期里没有候选框。先核对原图中是否有可见目标，暂时判断不了跟随。"
+    if not total.filtered_hit:
+        return "先查筛选：有候选框，筛选后全空。对照同一段的类别、颜色与模式记录。"
+    if not total.solved:
+        return "先查位置解算：筛后有候选，但没记录到有效位置。先分清未匹配和解算失败，不能据此判定标定错误。"
+    return "记录中有成功解算，但不足以判断跟随好坏。先对齐同一时刻的请求和独立反馈，不凭汇总数字改参数。"
+
+
 def overview(r: Report, total: Window) -> list[str]:
     """【整体】每项一行。"""
     run = r.duration() - r.main_start if r.main_start is not None else 0.0
@@ -94,6 +118,10 @@ def overview(r: Report, total: Window) -> list[str]:
         ("检测非空", frame_ratio(total.det_hit, total.obs_total)),
         ("筛后非空", filtered),
         ("解算成功", frame_ratio(total.solved, total.obs_total)),
+        ("对时丢弃", f"{r.dropped} 帧（仅汇总周期）" if r.dropped is not None else "未记录"),
+        ("观测拟合", (f"有目标调用 {r.fit_inputs}，执行 {r.fit_solved}，通过 {r.fit_valid}，写入副本 {r.fit_used}。"
+                    "按规划调用计，不是图像帧数；写入可能含之前的平滑量，不代表效果变好。")
+                   if r.fit_inputs is not None else "未记录"),
         ("角点精修", pct(r.refine_ok, r.refine_total) + (" 成功" if r.refine_total else "")),
         ("云台指令", sent),
         ("主机写入", writes),
@@ -187,6 +215,9 @@ def render(r: Report, path: Path) -> list[str]:
         f"日志摘要  {path.name}",
         f"时间  {r.first:%Y-%m-%d %H:%M:%S} 到 {r.last:%H:%M:%S}，共 {int(dur // 60)} 分 {int(dur % 60)} 秒",
         "=" * 64,
+        "",
+        "【先查这一项】（排查顺序，不是故障定论）",
+        "  " + first_check(r, total),
         "",
         "【整体】",
     ]

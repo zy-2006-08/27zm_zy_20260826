@@ -1,6 +1,7 @@
 // 独立离线检查。同步 RobotMain 及各构造函数的读取契约，不链接设备或规划器。
 #include <yaml-cpp/yaml.h>
 #include "tools/math_tools.hpp"
+#include "vision/planning/AimPlanner.hpp"
 
 #include <cmath>
 #include <iostream>
@@ -53,57 +54,40 @@ namespace
   // vision/planning/{PlannerConfig.cpp,AimPlanner.hpp,GimbalMpc.cpp}；类别见 doc/规划器换车核对表.md。
   const Field planner[] = {
     {"yaw_offset", Number, "°", "车"}, {"pitch_offset", Number, "°", "车"},
-    {"low_speed_yaw_step_limit_deg", Number, "°/规划调用", "车/限幅保护", "1"},
-    {"low_speed_yaw_vel_limit_deg", Number, "°/s", "车/限幅保护", "60"},
+    {"yaw_slew_rate_deg_s", Number, "°/s", "车/角度变化率"},
+    {"yaw_feedforward_limit_deg_s", Number, "°/s", "车/前馈保护", "60"},
     {"fire_cmd_gimbal_tol_deg", Number, "°", "车/跟随保护", "0"},
     {"max_yaw_acc", Number, "rad/s²", "车/规划限幅"}, {"max_pitch_acc", Number, "rad/s²", "车/规划限幅"},
-    {"leaving_angle", Number, "°", "策"}, {"spin_select_tau", Number, "s", "策", "0"},
+    {"spin_select_tau", Number, "s", "策", "0"},
     {"spin_enter_high", Number, "rad/s", "策", "90/57.3"}, {"spin_exit_high", Number, "rad/s", "策", "90/57.3"},
-    {"low_speed_yaw_spin_vyaw", Number, "rad/s", "策/限幅分支", "0.6"},
     {"small_armor_tolerance", Number, "m", "策/窗口"}, {"big_armor_tolerance", Number, "m", "策/窗口"},
     {"tower_and_base_armor_tolerance_", Number, "m", "策/窗口"},
     {"fire_exit_scale", Number, "倍", "策/窗口", "1"}, {"fire_confirm_time", Number, "s", "策/确认保护", "0"},
     {"fire_switch_settle_time", Number, "s", "策/换板保护", "0"},
-    {"high_spin_window_vyaw_slow", Number, "rad/s", "策/窗口", "3"},
     {"high_spin_armor_tolerance_slow", Number, "m", "策/窗口", "0"},
     {"high_spin_window_vyaw_fast", Number, "rad/s", "策/窗口", "7"},
     {"high_spin_armor_tolerance", Number, "m", "策/窗口", "0"},
-    {"high_spin_center_vel_ff", Boolean, "开关", "策", "false"},
-    {"high_spin_center_ff_min_speed", Number, "m/s", "策", "0.3"},
-    {"trans_fire_speed", Number, "m/s", "策/判定分支", "0.3"},
-    {"fire_brake_decel", Number, "m/s²", "策/急刹保护", "0"}, {"fire_brake_hold", Number, "s", "策/减速保护", "0.15"},
-    {"fire_trans_aim_tol_deg", Number, "°", "策/平移保护", "0"}, {"fire_trans_hold_scale", Number, "倍", "策/平移保护", "1.25"},
-    {"obs_fit_enable", Boolean, "开关", "策", "false"}, {"obs_fit_window", Number, "s", "策", "0.2"},
-    {"obs_fit_order", Integer, "阶", "策", "2"}, {"obs_fit_max_shift", Number, "m", "策/修正限制", "0.3"},
-    {"obs_fit_max_dv", Number, "m/s", "策/修正限制", "1.5"}, {"obs_fit_vel_only", Boolean, "开关", "策", "false"},
-    {"Q_yaw", V2, "权重", "策"}, {"R_yaw", V1, "权重", "策"},
-    {"Q_pitch", V2, "权重", "策"}, {"R_pitch", V1, "权重", "策"},
-    {"low_speed_yaw_limit_switch_only", Boolean, "开关", "补/限幅", "false"},
-    {"low_speed_yaw_switch_jump_deg", Number, "°", "补/限幅", "0.5"},
-    {"low_speed_yaw_spin_hold", Number, "s", "补/限幅", "0.3"},
-    {"low_speed_yaw_step_follow_center", Boolean, "开关", "补/限幅", "false"},
-    {"low_speed_yaw_follow_min_speed", Number, "m/s", "补/限幅", "0.5"},
-    {"low_speed_yaw_follow_gain", Number, "倍", "补/限幅", "1.5"},
-    {"low_speed_yaw_vel_follow_cmd", Boolean, "开关", "补/限幅", "false"},
-    {"fire_extra_delay", Number, "s", "补/判定"}, {"shoot_latency_near_dist", Number, "m", "补/延迟表"},
-    {"shoot_latency_near", Number, "s", "补/延迟表"}, {"shoot_latency_far_dist", Number, "m", "补/延迟表"},
-    {"shoot_latency_far", Number, "s", "补/延迟表"}, {"high_spin_left_shift", Number, "m", "补/窗口", "0"},
+    {"fire_brake_decel", Number, "m/s²", "策/急刹保护", "0"},
+    {"fire_trans_aim_tol_deg", Number, "°", "策/平移保护", "0"},
+    {"obs_fit_enable", Boolean, "开关", "策", "false"},
+    {"mpc_Q", V2, "权重", "策"}, {"mpc_R", V1, "权重", "策"},
+    {"decision_delay_intercept", Number, "s", "补/判定"}, {"decision_delay_slope", Number, "s/m", "补/判定"},
+    {"decision_delay_floor", Number, "s", "补/判定"}, {"high_spin_left_shift", Number, "m", "补/窗口", "0"},
     {"high_spin_left_shift_min_speed", Number, "m/s", "补/窗口", "0.5"},
-    {"target_dist_error", Number, "m", "零"}, {"decision_speed", Number, "rad/s", "零"},
-    {"high_speed_delay_time", Number, "s", "零"}, {"low_speed_delay_time", Number, "s", "零"},
   };
   const Field optional[] = {
+    {"low_speed_yaw_spin_vyaw", Number, "rad/s", "策/平移判据", "0.6"},
+    {"high_spin_window_vyaw_slow", Number, "rad/s", "策/窗口", "3"},
+    {"trans_fire_speed", Number, "m/s", "策/判定分支", "0.3"},
+    {"fire_brake_hold", Number, "s", "策/减速保护", "0.15"}, {"fire_trans_hold_scale", Number, "倍", "策/平移保护", "1.25"},
+    {"obs_fit_window", Number, "s", "策", "0.2"}, {"obs_fit_max_shift", Number, "m", "策/修正限制", "0.3"},
+    {"obs_fit_max_dv", Number, "m/s", "策/修正限制", "1.5"},
     {"fire_max_duration", Number, "s", "未核/时长保护", "0"}, {"fire_center_ratio", Number, "比值", "未核/窗口", "1"},
-    {"low_speed_coming_angle", Number, "°", "未核/选板", "60"}, {"low_speed_leaving_angle", Number, "°", "未核/选板", "leaving_angle"},
     {"spin_high_settle_time", Number, "s", "未核/稳定保护", "0"}, {"spin_vyaw_settle_time", Number, "s", "未核/稳定保护", "0"},
     {"spin_vyaw_stable_band", Number, "rad/s", "未核/稳定保护", "0"},
     {"fire_decel_ratio", Number, "比值", "未核/减速保护", "0"}, {"fire_decel_window", Number, "s", "未核/减速保护", "0.1"},
-    {"trans_accel_gain", Number, "倍", "未核", "0"}, {"trans_accel_window", Number, "s", "未核", "0.1"},
-    {"trans_accel_max", Number, "m/s²", "未核", "4"}, {"trans_accel_extra_time", Number, "s", "未核", "0"},
-    {"trans_accel_deadzone", Number, "m/s²", "未核", "1"}, {"obs_fit_smooth_tau", Number, "s", "未核", "0"},
-    {"obs_fit_blend", Number, "比值", "未核", "1"}, {"obs_fit_fast_thr", Number, "m", "未核", "0"},
   };
-  static_assert(std::size(general) == 43 && std::size(planner) == 57 && std::size(optional) == 17);
+  constexpr auto planner_count = std::size(planner) + std::size(optional);
 
   // 当前文件以外，主链还能识别的开关和覆盖项（TargetMotion.hpp、YoloSelector.cpp）。
   const Field extra[] = {
@@ -112,10 +96,7 @@ namespace
     {"yolo11_model_path", Text, "路径", "识别"}, {"yolov5_model_path", Text, "路径", "识别"},
     {"ekf_gap_vyaw_limit", Boolean, "开关", "跟踪", "false"}, {"ekf_gap_s", Number, "s", "跟踪", "0.06"},
     {"ekf_gap_max_dvyaw", Number, "rad/s", "跟踪", "0.3"}, {"ekf_vyaw_q", Number, "单位未核", "跟踪", "0"},
-    {"ekf_trans_q", Number, "单位未核", "跟踪", "0"}, {"ekf_angle_r_scale", Number, "倍", "跟踪", "1"},
-    {"ekf_angle_r_max_vyaw", Number, "rad/s", "跟踪", "1e9"}, {"ekf_angle_r_warmup", Integer, "次", "跟踪", "0"},
-    {"ekf_angle_r_gate_deg", Number, "°", "跟踪", "内部1e9 rad"}, {"ekf_angle_r_bypass_frames", Integer, "帧", "跟踪", "30"},
-    {"ekf_angle_r_min_vyaw", Number, "rad/s", "跟踪", "0"},
+    {"ekf_trans_q", Number, "单位未核", "跟踪", "0"},
   };
 
   struct Report
@@ -231,13 +212,22 @@ namespace
     };
     out << "键 | 类型/单位 | 属性 | 读取规则 | 输入（未使用分支仍核类型）\n";
     section(general, true, false);
-    out << "规划：车=换车复核，策=策略，补=历史补偿，零=基线等效；属性按基线，不代表实测。\n";
+    out << "规划：车=换车复核，策=策略，补=历史补偿；属性按基线，不代表实测。\n";
     section(planner, true, true);
     section(optional, false, true);
     section(extra, false, false);
+    auto reject_retired = [&](const auto & retired) {
+      for (const auto * key : retired)
+      {
+        known.insert(key);
+        if (cfg[key]) r.error(string(key) + " 已退役，旧配置须配套旧程序");
+      }
+    };
+    reject_retired(auto_aim::retired_planner_keys);
+    reject_retired(auto_aim::retired_tracker_keys);
     keys(cfg, known, r);
-    out << "顶层条目=" << cfg.size() << "；规划已写=" << supplied << "/74，必填=" << required
-        << "，未写=" << 74 - supplied << "（基线 100/57/17）\n";
+    out << "顶层条目=" << cfg.size() << "；规划已写=" << supplied << '/' << planner_count << "，必填=" << required
+        << "，未写=" << planner_count - supplied << '\n';
     if (r.errors) return r;  // 后续只在类型和依赖齐全时求生效值。
 
     auto num = [&](const string & k, double d = 0) { return cfg[k].as<double>(d); };
@@ -269,13 +259,10 @@ namespace
       if (num("min_" + k) >= num("max_" + k)) r.error(k + " 严格筛选区间为空");
     for (string k : {"max_yaw_acc", "max_pitch_acc"})
       if (num(k) < 0) r.error(k + " 为负会使规划下界高于上界");
-    if (std::abs(num("shoot_latency_far_dist") - num("shoot_latency_near_dist")) <= 0.1)
-      r.error("shoot_latency_far_dist 与 shoot_latency_near_dist 绝对差须 >0.1 m");
-    if (!cfg["low_speed_leaving_angle"]) out << "低速离板角继承 leaving_angle=" << text("leaving_angle") << "°\n";
+    const auto_aim::DecisionDelay delay{num("decision_delay_intercept"), num("decision_delay_slope"), num("decision_delay_floor")};
+    if (!delay.valid()) r.error("decision_delay 要求截距 ≥ 下限 ≥ 0，斜率 ≤ 0");
     if (num("spin_exit_high", 90./57.3) > num("spin_enter_high", 90./57.3))
       r.warn("spin_exit_high 将下调至 spin_enter_high=" + text("spin_enter_high", "90/57.3"));
-    if (num("obs_fit_order", 2) < 1 || num("obs_fit_order", 2) > 2) r.warn("obs_fit_order 将截到 [1,2]");
-    if (num("obs_fit_blend", 1) < 0 || num("obs_fit_blend", 1) > 1) r.warn("obs_fit_blend 将截到 [0,1]");
     if (num("fire_trans_hold_scale", 1.25) < 1) r.warn("fire_trans_hold_scale 将提升至 1");
     if (num("high_spin_armor_tolerance_slow") > 0 && (num("high_spin_armor_tolerance") <= 0 ||
         num("high_spin_window_vyaw_fast", 7) <= num("high_spin_window_vyaw_slow", 3)))
@@ -286,7 +273,9 @@ namespace
     if (num("fire_switch_settle_time") <= 0) r.warn("fire_switch_settle_time：无正换板等待");
     if (num("fire_cmd_gimbal_tol_deg") <= 0 || num("fire_trans_aim_tol_deg") <= 0)
       r.warn("fire_cmd_gimbal_tol_deg 或 fire_trans_aim_tol_deg 非正，平移双角度规则未启用");
-    if (num("low_speed_yaw_vel_limit_deg", 60) <= 0) r.warn("low_speed_yaw_vel_limit_deg：对应前馈限幅关闭");
+    if (num("yaw_slew_rate_deg_s") <= 0) r.error("yaw_slew_rate_deg_s 必须为正");
+    if (num("yaw_feedforward_limit_deg_s", 60) < 0) r.error("yaw_feedforward_limit_deg_s 不能为负");
+    if (num("yaw_feedforward_limit_deg_s", 60) == 0) r.warn("yaw_feedforward_limit_deg_s：对应前馈限幅关闭");
     return r;
   }
 
@@ -306,7 +295,8 @@ namespace
         if (f.key == "gimbal_r3") v = "3";
         if (f.key == "enemy_color") v = "auto";
         if (f.key == "yolo_name") v = "yolov8";
-        if (f.key == "shoot_latency_far_dist" || f.key == "max_lightbar_ratio" || f.key == "max_armor_ratio") v = "2";
+        if (f.key == "max_lightbar_ratio" || f.key == "max_armor_ratio") v = "2";
+        if (f.key == "decision_delay_slope") v = "0";
         base += f.key + ": " + v + "\n";
       }
     };
@@ -322,22 +312,30 @@ namespace
       std::cout << (ok ? "通过：" : "失败：") << expected << '\n';
       if (!ok) ++failures;
     };
-    test("", "", "低速离板角继承 leaving_angle=1", false);
+    test("", "", "规划已写=13/44，必填=13，未写=31", false);
     test("", "fire_brake_decell: 3\n", "警告：fire_brake_decell 未知键", false);
-    test("", "obs_fit_order: 3\n", "警告：obs_fit_order 将截到", false);
+    test("", "leaving_angle: 20\n", "警告：leaving_angle 未知键", false);
+    test("", "obs_fit_order: 2\n", "obs_fit_order 已退役");
+    test("", "ekf_angle_r_scale: 1\n", "ekf_angle_r_scale 已退役");
+    test("", "shoot_latency_near: 0.055\n", "shoot_latency_near 已退役");
     test("", "time_source: mapped\n", "缺少必填项 mapped_pose_offset_ms");
     test("", "camera_fps: 0\n", "错误：camera_fps");
     test("", "gain: 2\n", "gain 重复键");
     test("x: 0", "x: 1, x: 0", "roi.x 重复键");
     test("height: -1", "height: false", "roi.height 应为整数");
     test("yaw_offset: 1", "", "缺少必填项 yaw_offset");
-    test("Q_yaw: [1,0]", "Q_yaw: [1]", "Q_yaw 形状");
-    test("R_pitch: [1]", "R_pitch: [.inf]", "R_pitch 含非有限数");
+    test("mpc_Q: [1,0]", "mpc_Q: [1]", "mpc_Q 形状");
+    test("mpc_R: [1]", "mpc_R: [.inf]", "mpc_R 含非有限数");
+    test("", "low_speed_yaw_step_limit_deg: 0.05\n", "low_speed_yaw_step_limit_deg 已退役");
+    test("yaw_slew_rate_deg_s: 1", "yaw_slew_rate_deg_s: 0", "yaw_slew_rate_deg_s 必须为正");
+    test("", "yaw_feedforward_limit_deg_s: -1\n", "yaw_feedforward_limit_deg_s 不能为负");
     test("", "fire_confirm_time: .nan\n", "fire_confirm_time 含非有限数");
     test("", "obs_fit_enable: 0.2\n", "obs_fit_enable 类型");
-    test("shoot_latency_far_dist: 2", "shoot_latency_far_dist: 1", "绝对差须 >0.1");
+    test("decision_delay_floor: 1", "decision_delay_floor: 2", "decision_delay 要求");
+    test("decision_delay_slope: 0", "decision_delay_slope: 0.01", "decision_delay 要求");
+    test("decision_delay_slope: 0", "decision_delay_slope: .inf", "decision_delay_slope 含非有限数");
     test("gimbal_y1: 1", "gimbal_y1: 0", "gimbal_y1 轴索引");
-    test("gimbal_p2: 2", "gimbal_p2: -2", "低速离板角继承 leaving_angle=1", false);
+    test("gimbal_p2: 2", "gimbal_p2: -2", "gimbal_p2 | 整数", false);
     test("gimbal_p2: 2", "gimbal_p2: -1", "轴索引");
     test("R_camera2gimbal: [1,0,0,0,1,0,0,0,1]", "R_camera2gimbal: [1,0,0,0,1,0,0,0,-1]", "R_camera2gimbal 须为右手正交旋转矩阵");
     test("R_gimbal2imubody: [1,0,0,0,1,0,0,0,1]", "R_gimbal2imubody: [0,0,0,0,0,0,0,0,0]", "R_gimbal2imubody 须为右手正交旋转矩阵");

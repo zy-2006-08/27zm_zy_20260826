@@ -14,21 +14,9 @@ constexpr double TOWER_ARMOR_XTB = 0.05;  // 前哨装甲小跳变阈值(m)
 namespace auto_aim
 {
   Target::Target(const Armor & armor, std::chrono::steady_clock::time_point t, double radius, int armor_num, Eigen::VectorXd P0_dig)
-  : name(armor.name),
-    armor_type(armor.type),
-    jumped(false),
-    last_id(0),
-    update_count_(0),
-    armor_num_(armor_num),
-    t_(t),
-    is_switch_(false),
-    is_converged_(false),
-    switch_count_(0),
-    motion_state_(MotionState::TRANSLATION)  // 默认初始状态为平移模型
+  : name(armor.name), armor_type(armor.type), armor_num_(armor_num), t_(t), last_update_t_(t)
   {
-    last_update_t_ = t;  // 构造时这一帧就是第一次观测
     auto r = radius;
-    priority = armor.priority;
     const Eigen::VectorXd & xyz = armor.xyz_in_world;
     const Eigen::VectorXd & ypr = armor.ypr_in_world;
 
@@ -43,7 +31,6 @@ namespace auto_aim
       tower_armor_hs[0].second = center_z;  // 记录真实高度
     }
 
-    cam_is_switch_time_point = std::chrono::steady_clock::time_point{};
 
     // ==========================================
     // EKF 11维状态向量定义:
@@ -58,29 +45,9 @@ namespace auto_aim
 
     x0 << center_x, 0, center_y, 0, center_z, 0, ypr[0], 0, r, 0, initial_dz;
 
-    Eigen::MatrixXd P0 = Eigen::MatrixXd::Identity(11, 11) * 10.0;
-    P0.block(0, 0, 11, 11) = P0_dig.asDiagonal();
+    Eigen::MatrixXd P0 = P0_dig.asDiagonal();
 
     // 自定义状态加法，确保角度(Yaw)在 -PI 到 PI 之间
-    auto x_add = [](const Eigen::VectorXd & a, const Eigen::VectorXd & b) -> Eigen::VectorXd {
-      Eigen::VectorXd c = a + b;
-      c[6] = tools::limit_rad(c[6]);
-      return c;
-    };
-
-    ekf_ = tools::ExtendedKalmanFilter(x0, P0, x_add);
-  }
-
-  // 供手动初始化使用的构造函数
-  Target::Target(double x, double vyaw, double radius, double h) : armor_num_(4), motion_state_(MotionState::TRANSLATION)
-  {
-    Eigen::VectorXd x0 = Eigen::VectorXd::Zero(11);
-    x0 << x, 0, 0, 0, 0, 0, 0, vyaw, radius, 0, h;
-
-    Eigen::VectorXd P0_dig{{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
-    Eigen::MatrixXd P0 = Eigen::MatrixXd::Identity(11, 11) * 10.0;
-    P0.block(0, 0, 11, 11) = P0_dig.asDiagonal();
-
     auto x_add = [](const Eigen::VectorXd & a, const Eigen::VectorXd & b) -> Eigen::VectorXd {
       Eigen::VectorXd c = a + b;
       c[6] = tools::limit_rad(c[6]);
@@ -110,7 +77,7 @@ namespace auto_aim
     const double V_LOW = 0.3;      // 退出平移旋转的线速度阈值 (m/s)
 
     // ================= 运动状态转移逻辑 =================
-    // 核心目的是根据车辆当前的平移和自转速度，动态调整过程噪声Q，使得滤波器既能跟得紧，又不会乱漂
+    // 旋转状态影响更新时的观测噪声 R，不改变普通目标的过程噪声 Q。
     switch (motion_state_)
     {
       case MotionState::TRANSLATION:
@@ -156,49 +123,13 @@ namespace auto_aim
     double v1, v2;
     if (name == ArmorName::outpost)
     {
-      this->ekf_x()(10) = TOWER_ARMOR_DH;
-      // 前哨站位置固定，收敛后极大限制平移噪声
-      if (this->convergened())
-      {
-        v1 = 0.1;  // 锁死 X, Y, Z 中心
-      }
-      else
-      {
-        v1 = 20;  // 允许前期寻找中心
-      }
-      v2 = 0.1;  // 允许自转速度存在微小波动
+      v1 = converged() ? 0.1 : 20.;
+      v2 = 0.1;
     }
     else
     {
-      // ★注意：三个分支的 v1/v2 取值**完全相同**（都是 100/400）。
-      // 也就是说上面那个运动状态机（TRANSLATION / IN_PLACE_ROTATION / TRANSLATION_ROTATION）
-      // 目前对 Q 没有产生任何实际影响——它照常迁移状态，但分配出来的噪声一模一样，
-      // 三行尾注（"灵活平移"/"抑制平移漂移"/"全部放开"）描述的是设计意图，不是当前行为。
-      // 这是留给后人调参的骨架：真想让状态机起作用，就把这三组值按注释的意图调开。
-      // （motion_state_ 并非全无用处，update_ypda 里旋转态会放大 r2_angle，那处是活的。）
-      // 根据状态机分配不同的噪声
-      switch (motion_state_)
-      {
-        case MotionState::TRANSLATION:
-          v1 = 100;
-          v2 = 400;  // 灵活平移
-          break;
-        case MotionState::IN_PLACE_ROTATION:
-          v1 = 100;
-          v2 = 400;  // 抑制平移漂移，紧跟自转
-          break;
-        case MotionState::TRANSLATION_ROTATION:
-          v1 = 100;
-          v2 = 400;  // 高机动状态，全部放开
-          break;
-      }
-      // ★2026-10-03 (分支 fix/ekf-switch-vyaw) yaml ekf_vyaw_q 可覆盖转速过程噪声 v2, 缺省 400 = 原行为。
-      //   v2 越大, 看不到板的空窗里 vyaw 不确定度涨得越快, 空窗后一帧就能把 vyaw 改很多。
-      if (gap_vyaw_cfg.vyaw_q > 0) v2 = gap_vyaw_cfg.vyaw_q;
-      // ★2026-10-07 yaml ekf_trans_q 可覆盖平移过程噪声 v1(车中心加速度方差), 缺省 100 = 原行为。
-      //   EKF 是匀速模型, v1 越大越相信"车速会变", 起步/加速时车速估计跟得越快, 提前量不再偏小;
-      //   代价是匀速时车速估计更抖。实车 18-36-55: 加速时提前量只有匀速的 1/3(0.7 vs 2.0 度)。
-      if (gap_vyaw_cfg.trans_q > 0) v1 = gap_vyaw_cfg.trans_q;
+      v1 = gap_vyaw_cfg.trans_q > 0 ? gap_vyaw_cfg.trans_q : 100.;
+      v2 = gap_vyaw_cfg.vyaw_q > 0 ? gap_vyaw_cfg.vyaw_q : 400.;
     }
 
     // 构造过程噪声矩阵 Q
@@ -231,7 +162,7 @@ namespace auto_aim
     };
 
     // 前哨站收敛后限制最大转速防飞
-    if (this->convergened() && this->name == ArmorName::outpost)
+    if (converged() && name == ArmorName::outpost)
     {
       if (std::abs(this->ekf_.x[7]) > 2) this->ekf_.x[7] = this->ekf_.x[7] > 0 ? 2.51 : -2.51;
     }
@@ -250,8 +181,6 @@ namespace auto_aim
       // 纯几何匹配(距离+复合角度)，绕开因高度阶梯跳变导致 EKF 协方差波动的干扰
       auto min_angle_error = 1e10;
       const std::vector<Eigen::Vector4d> & xyza_list = armor_xyza_list();
-
-      this->ekf_x()(10) = TOWER_ARMOR_DH;
 
       std::vector<std::pair<Eigen::Vector4d, int>> xyza_i_list;
       for (int i = 0; i < armor_num_; i++)
@@ -285,35 +214,7 @@ namespace auto_aim
     {
       // 【策略 B：其他兵种通用】
       // 马氏距离匹配 + 迟滞防抖，有效应对平移带来的透视形变
-      auto center_yaw = std::atan2(armor.xyz_in_world[1], armor.xyz_in_world[0]);
-      auto delta_angle = tools::limit_rad(armor.ypr_in_world[0] - center_yaw);
-
-      auto r2_azimuth = 4e-3;
-      auto r2_pitch = 4e-3;
-      auto r2_angle = log(std::abs(armor.ypd_in_world[2]) + 1) / 200 + 9e-2;
-      auto r2_d = log(std::abs(delta_angle) + 1) + 1;
-
-      // 处理镜头长短焦切换时的噪声激增
-      if (last_cam_is_short != cam_is_short)
-      {
-        cam_is_switch_time_point = std::chrono::steady_clock::now();
-        last_cam_is_short = cam_is_short;
-      }
-      if (last_cam_is_short)
-      {
-        // tools::logger()->info("[Target] last_cam_is_short");
-      }
-      auto now = std::chrono::steady_clock::now();
-      double cam_is_switch_lter_dt = tools::delta_time(now, cam_is_switch_time_point);
-      if (cam_is_switch_lter_dt < 0.7 && update_count_ > 50)
-      {
-        r2_azimuth = 4e+4;
-        r2_angle *= 300;
-        r2_d *= 300;
-      }
-
-      Eigen::VectorXd R_dig{{r2_azimuth, r2_pitch, r2_d, r2_angle}};
-      Eigen::MatrixXd R = R_dig.asDiagonal();
+      const auto R = measurement_noise(armor, false);
 
       const Eigen::VectorXd & ypd = armor.ypd_in_world;
       const Eigen::VectorXd & ypr = armor.ypr_in_world;
@@ -401,27 +302,11 @@ namespace auto_aim
       }
     }
 
-    if (id != 0) jumped = true;
-
-    // 检测换板事件
     if (id != last_id)
     {
-      is_switch_ = true;
-      switch_count_++;
-
-      // 换板时，将上一块装甲板的历史累加数据计算为平均高度锚点
-      if (name == ArmorName::outpost)
-      {
-        if (tower_armor_hs_datas_ptr[last_id] > 0)
-        {
-          tower_armor_hs[last_id].first = true;  // 标记该装甲板已有有效的历史数据
-          tower_armor_hs[last_id].second = tower_armor_hs_datas[last_id] / tower_armor_hs_datas_ptr[last_id];
-        }
-      }
-    }
-    else
-    {
-      is_switch_ = false;
+      obs_hist.clear();
+      if (name == ArmorName::outpost && tower_armor_hs_datas_ptr[last_id] > 0)
+        tower_armor_hs[last_id] = {true, tower_armor_hs_datas[last_id] / tower_armor_hs_datas_ptr[last_id]};
     }
 
     // 累加当前块装甲板的高度特征
@@ -443,13 +328,11 @@ namespace auto_aim
     }
 
     // 观测历史(给 planner 平移拟合用): 换板就清空, 只留同一块板最近 0.5s
-    if (id != last_id) obs_hist.clear();
     obs_hist.push_back({t_, armor.xyz_in_world[0], armor.xyz_in_world[1]});
     while (!obs_hist.empty() && tools::delta_time(t_, obs_hist.front().t) > 0.5) obs_hist.erase(obs_hist.begin());
 
     last_id = id;
     update_count_++;
-    xyz_in_world = armor.xyz_in_world;
 
     // 调用 EKF 更新观测值
     update_ypda(armor, id);
@@ -470,7 +353,7 @@ namespace auto_aim
   //   r2_d                   距离噪声，随"板正面偏离视线的角度"增大而增大
   //                          —— 因为板越侧，PnP 解出的距离越不准，这符合物理直觉
   //   旋转态额外把 r2_angle 放大 3 倍：小陀螺时板朝向变化最快，最不该被信任
-  void Target::update_ypda(const Armor & armor, int id)
+  Eigen::MatrixXd Target::measurement_noise(const Armor & armor, bool updating)
   {
     auto center_yaw = std::atan2(armor.xyz_in_world[1], armor.xyz_in_world[0]);
     auto delta_angle = tools::limit_rad(armor.ypr_in_world[0] - center_yaw);
@@ -480,44 +363,10 @@ namespace auto_aim
     auto r2_angle = log(std::abs(armor.ypd_in_world[2]) + 1) / 200 + 9e-2;
     auto r2_d = log(std::abs(delta_angle) + 1) + 1;
 
-    if (motion_state_ == MotionState::IN_PLACE_ROTATION)
+    if (updating && motion_state_ == MotionState::IN_PLACE_ROTATION)
     {
       r2_angle *= 3.0;  // 旋转时进一步增加对角度的不信任
     }
-
-    // ★2026-10-03 (分支, yaml ekf_angle_r_scale, 缺省 1.0 = 原行为) 板朝向观测噪声整体放大。
-    //   见 TargetMotion.hpp GapVyawConfig::angle_r_scale 注释。前哨站不受影响。
-    //   ★只在低速(|vyaw| < angle_r_max_vyaw)时放大: 回放证明全速段放大会让高速(~10 rad/s)
-    //   换板关联崩掉(换板次数从 59 掉到 8, 转速估计只剩真实值一半)。
-    //   高速时板朝向变化快、单帧 1 像素误差占比小, 原 R 本来就合适; 问题只出在慢速。
-    //   ★另外跳过新建目标的前 angle_r_warmup 次更新: 新目标 vyaw 从 0 起步, 必然低于门限,
-    //   此时若少信朝向, 滤波器锁不住真实转速(高速日志回放实测: 锁不住 -> 换板关联整段崩)。
-    //   ★残差门控: 静止后突然转快时, vyaw 估计还在 0 附近(低于门限)会继续被放大噪声,
-    //   EKF 锁不住新转速(高速日志整份回放: 换板识别 59 -> 16)。真实转速差会让朝向残差逐帧累积,
-    //   1 像素噪声不会; 残差超过 angle_r_gate 就暂停放大 angle_r_bypass_frames 帧。
-    //   单帧残差门控回放无效: 1 像素噪声本身就是 ~10 度, 门控一直触发, 慢速收益全没了。
-    //   改用残差的指数平均: 噪声均值为 0, 平均后很小; 真实转速差会让残差同号累积, 平均后变大。
-    //   换板那一帧的残差是"新板对不齐"的偏差, 不算进来, 换板时清零重新累计。
-    const double ang_pred = tools::limit_rad(ekf_.x[6] + id * 2 * CV_PI / armor_num_);
-    const double ang_res = tools::limit_rad(armor.ypr_in_world[0] - ang_pred);
-    if (is_switch_) angle_res_ema_ = 0.0;
-    else angle_res_ema_ = 0.8 * angle_res_ema_ + 0.2 * ang_res;
-    if (std::abs(angle_res_ema_) > gap_vyaw_cfg.angle_r_gate) angle_r_bypass_left_ = gap_vyaw_cfg.angle_r_bypass_frames;
-    const bool angle_r_bypass = angle_r_bypass_left_ > 0;
-    if (angle_r_bypass_left_ > 0) angle_r_bypass_left_--;
-    //   ★下限 angle_r_min_vyaw: 目标没在转(静止)时不放大。静止 -> 突然转快时, 转速估计从 0 起步,
-    //   此时正常信任朝向, EKF 能立刻锁住新转速; 只有已经在慢转时才少信朝向。
-    const double abs_vyaw_now = std::abs(ekf_.x[7]);
-    if (!angle_r_bypass && name != ArmorName::outpost && update_count_ > gap_vyaw_cfg.angle_r_warmup &&
-        abs_vyaw_now >= gap_vyaw_cfg.angle_r_min_vyaw && abs_vyaw_now < gap_vyaw_cfg.angle_r_max_vyaw)
-      r2_angle *= gap_vyaw_cfg.angle_r_scale;
-
-
-    // // 前哨站换板瞬间，放宽距离和高度噪声信任度防跳变
-    // if (name == ArmorName::outpost && is_switch_) {
-    //     r2_pitch *= 100.0;
-    //     r2_d     *= 100.0;
-    // }
 
     if (last_cam_is_short != cam_is_short)
     {
@@ -540,7 +389,12 @@ namespace auto_aim
 
     // R 是对角矩阵：认为四个观测量的误差互不相关（工程上的常见简化）
     Eigen::VectorXd R_dig{{r2_azimuth, r2_pitch, r2_d, r2_angle}};
-    Eigen::MatrixXd R = R_dig.asDiagonal();
+    return R_dig.asDiagonal();
+  }
+
+  void Target::update_ypda(const Armor & armor, int id)
+  {
+    const auto R = measurement_noise(armor, true);
 
     // 观测函数 h(x)：给定状态，预测"相机应该看到什么"。
     // 即：车心状态 --h_armor_xyz--> 第 id 块板的 xyz --xyz2ypd--> (yaw,pitch,distance)，
@@ -594,14 +448,6 @@ namespace auto_aim
   }
 
   // 规划器在目标副本上做平移补偿，不改变跟踪器保存的状态。
-  void Target::apply_center_accel(double ax, double ay, double T)
-  {
-    ekf_.x[0] += 0.5 * ax * T * T;
-    ekf_.x[2] += 0.5 * ay * T * T;
-    ekf_.x[1] += ax * T;
-    ekf_.x[3] += ay * T;
-  }
-
   void Target::shift_center(double dx, double dy, double dvx, double dvy)
   {
     ekf_.x[0] += dx;
@@ -609,9 +455,6 @@ namespace auto_aim
     ekf_.x[1] += dvx;
     ekf_.x[3] += dvy;
   }
-
-  // 获取 EKF 状态向量
-  Eigen::VectorXd Target::ekf_x() const { return ekf_.x; }
 
   // 获取滤波器常引用
   const tools::ExtendedKalmanFilter & Target::ekf() const { return ekf_; }
@@ -647,17 +490,19 @@ namespace auto_aim
   }
 
   // 判断当前目标是否收敛
-  bool Target::convergened()
+  bool Target::converged()
   {
-    if (this->name != ArmorName::outpost && update_count_ > 3 && !this->diverged())
-    {
-      is_converged_ = true;
-    }
-    if (this->name == ArmorName::outpost && update_count_ > 10 && !this->diverged())
-    {
-      is_converged_ = true;
-    }
+    const int warmup = name == ArmorName::outpost ? 10 : 3;
+    if (!is_converged_ && update_count_ > warmup && !diverged()) is_converged_ = true;
     return is_converged_;
+  }
+
+  int Target::outpost_height_step(int id) const
+  {
+    const double dz = tower_armor_hs[id].second - tower_armor_hs[0].second;
+    if (std::abs(dz) > TOWER_ARMOR_DTB) return dz > 0 ? 2 : -2;
+    if (std::abs(dz) > TOWER_ARMOR_XTB) return dz > 0 ? 1 : -1;
+    return 0;
   }
 
   // 核心函数：根据 EKF 状态和 ID 推算该装甲板在世界坐标系下的理论位置 XYZ
@@ -670,34 +515,8 @@ namespace auto_aim
     auto armor_x = x[0] - r * std::cos(angle);
     auto armor_y = x[2] - r * std::sin(angle);
 
-    double armor_z;
-    if (name == ArmorName::outpost)
-    {
-      double dz = tower_armor_hs[id].second - tower_armor_hs[0].second;
-      int dz_px = dz > 0 ? 1 : -1;
-      int dz_mu;
-
-      // 使用定义的常量区分大跳变和小跳变阶梯
-      if (std::abs(dz) > TOWER_ARMOR_DTB)
-      {
-        dz_mu = 2;  // 相隔两个阶梯 (大跳变)
-      }
-      else if (std::abs(dz) > TOWER_ARMOR_XTB)
-      {
-        dz_mu = 1;  // 相隔一个阶梯 (小跳变)
-      }
-      else
-      {
-        dz_mu = 0;  // 同一阶梯
-      }
-
-      // 结合滤波器的高度参数 x[10]
-      armor_z = x[4] + x[10] * dz_px * dz_mu;
-    }
-    else
-    {
-      armor_z = (use_l_h) ? x[4] + x[10] : x[4];
-    }
+    const double armor_z = name == ArmorName::outpost ? x[4] + x[10] * outpost_height_step(id)
+                                                       : (use_l_h ? x[4] + x[10] : x[4]);
     return {armor_x, armor_y, armor_z};
   }
 
@@ -715,32 +534,7 @@ namespace auto_aim
     auto dx_dl = (use_l_h) ? -std::cos(angle) : 0.0;
     auto dy_dl = (use_l_h) ? -std::sin(angle) : 0.0;
 
-    double dz_dh;
-    if (this->name == ArmorName::outpost)
-    {
-      double dz = tower_armor_hs[id].second - tower_armor_hs[0].second;
-      int dz_px = dz > 0 ? 1 : -1;
-      int dz_mu;
-
-      // 使用定义的常量区分跳变阶梯
-      if (std::abs(dz) > TOWER_ARMOR_DTB)
-      {
-        dz_mu = 2;
-      }
-      else if (std::abs(dz) > TOWER_ARMOR_XTB)
-      {
-        dz_mu = 1;
-      }
-      else
-      {
-        dz_mu = 0;
-      }
-      dz_dh = dz_mu * dz_px;
-    }
-    else
-    {
-      dz_dh = (use_l_h) ? 1.0 : 0.0;
-    }
+    const double dz_dh = name == ArmorName::outpost ? outpost_height_step(id) : (use_l_h ? 1.0 : 0.0);
 
     // 11 维位置偏导雅可比矩阵
     Eigen::MatrixXd H_armor_xyza = Eigen::MatrixXd::Zero(4, 11);
@@ -771,6 +565,5 @@ namespace auto_aim
   }
 
   // 检查是否完成初始化
-  bool Target::checkinit() { return isinit; }
 
 }  // namespace auto_aim

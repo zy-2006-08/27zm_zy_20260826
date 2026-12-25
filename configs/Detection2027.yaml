@@ -1,9 +1,8 @@
 # 2027 装甲板对照测试｜仅限 detect_test -y，仍用旧权重，不可据此推断新板几何或控制云台。
 
-# 模式限制｜必须使用 YOLOv8，关闭旧灯条角点精修。
+# 模式限制｜必须使用 YOLOv8。
 rmuc_2027: true
 yolo_name: yolov8
-use_traditional: false  # 必须关闭旧灯条精修
 yolov8_model_path: ../assets/yolov8.xml  # 检测模型
 classify_model: ../assets/tiny_resnet.onnx  # 数字分类模型
 device: CPU  # 推理设备
@@ -12,17 +11,6 @@ min_confidence: 0.8  # 最低置信度
 # 检测区域｜启用后按左上角和宽高裁剪（像素）。
 use_roi: false
 roi: {x: 420, y: 250, width: 600, height: 600}
-
-# 检测器初始化所需字段｜沿用常规识别测试的数值，保留完整键名。
-threshold: 150  # 灰度须大于此值才保留
-max_angle_error: 45  # 偏离竖直的角度上限（°）
-min_lightbar_ratio: 1.5  # 灯条长宽比下限
-max_lightbar_ratio: 20  # 灯条长宽比上限
-min_lightbar_length: 8  # 灯条长度下限（像素）
-min_armor_ratio: 1  # 装甲板宽高比下限
-max_armor_ratio: 5  # 装甲板宽高比上限
-max_side_ratio: 1.5  # 两根灯条的长度比上限
-max_rectangular_error: 25  # 灯条与连线偏离直角的上限（°）
 
 # 跟踪计数（帧）
 min_detect_count: 5  # 连续检测确认帧数

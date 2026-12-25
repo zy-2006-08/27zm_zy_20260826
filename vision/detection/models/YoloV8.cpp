@@ -1,49 +1,36 @@
 #include "YoloV8.hpp"
 
-#include <fmt/chrono.h>
+#include <fmt/format.h>
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
-#include <filesystem>
-#include <random>
 #include <stdexcept>
 
-#include "vision/detection/NumberClassifier.hpp"
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
 
 namespace auto_aim
 {
-  YOLOV8::YOLOV8(const std::string & config_path, bool debug) : YOLOV8(config_path, debug, true) {}
+  YOLOV8::YOLOV8(const std::string & config_path, bool debug) : YOLOV8(YAML::LoadFile(config_path), debug) {}
 
-  YOLOV8::YOLOV8(const std::string & config_path, bool debug, bool load_model)
-  : classifier_(config_path), detector_(config_path), debug_(debug)
+  YOLOV8::YOLOV8(const YAML::Node & yaml, bool debug) : YOLOV8(yaml, debug, Mode::standard) {}
+
+  YOLOV8::YOLOV8(const YAML::Node & yaml, bool debug, Mode mode)
+  : classifier_(yaml), polar_(mode == Mode::polar), debug_(debug)
   {
-    auto yaml = YAML::LoadFile(config_path);
-
-    model_path_ = yaml["yolov8_model_path"].as<std::string>();
-    device_ = yaml["device"].as<std::string>();
-    binary_threshold_ = yaml["threshold"].as<double>();
+    if (polar_ && classifier_.rmuc_2027()) throw std::runtime_error("yolo7/yolov7 不支持 rmuc_2027，请使用 yolov8");
+    if (!polar_ && yaml["use_traditional"] && yaml["use_traditional"].as<bool>())
+      throw std::runtime_error("use_traditional=true：仅 yolov5 支持，yolov8 请删除该旧键");
     min_confidence_ = yaml["min_confidence"].as<double>();
-    int x = 0, y = 0, width = 0, height = 0;
-    x = yaml["roi"]["x"].as<int>();
-    y = yaml["roi"]["y"].as<int>();
-    width = yaml["roi"]["width"].as<int>();
-    height = yaml["roi"]["height"].as<int>();
     use_roi_ = yaml["use_roi"].as<bool>();
-    roi_ = cv::Rect(x, y, width, height);
-    offset_ = cv::Point2f(x, y);
-    use_traditional_ = yaml["use_traditional"] ? yaml["use_traditional"].as<bool>() : false;
-    if (classifier_.rmuc_2027() && use_traditional_)
-      throw std::runtime_error("rmuc_2027: 请关闭旧灯条精修 (use_traditional: false)");
-    tools::logger()->warn("[YOLOV8] 传统CV角点精修: {}", use_traditional_ ? "开" : "关");
+    const auto roi = yaml["roi"];
+    roi_ = {roi["x"].as<int>(), roi["y"].as<int>(), roi["width"].as<int>(), roi["height"].as<int>()};
+    offset_ = roi_.tl();
 
-    save_path_ = "imgs";
-    std::filesystem::create_directory(save_path_);
-
-    if (!load_model) return;  // TensorRT 子类自己加载 engine
-
-    auto model = core_.read_model(model_path_);
+    if (mode == Mode::external) return;
+    ov::Core core;
+    const auto device = yaml["device"].as<std::string>();
+    auto model = core.read_model(yaml["yolov8_model_path"].as<std::string>());
     ov::preprocess::PrePostProcessor ppp(model);
     auto & input = ppp.input();
 
@@ -55,7 +42,7 @@ namespace auto_aim
 
     // TODO: ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY)
     model = ppp.build();
-    compiled_model_ = core_.compile_model(model, device_, ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY));
+    compiled_model_ = core.compile_model(model, device, ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY));
   }
 
   std::list<Armor> YOLOV8::detect(const cv::Mat & raw_img, int frame_count)
@@ -87,8 +74,9 @@ namespace auto_aim
     auto x_scale = static_cast<double>(416) / bgr_img.rows;
     auto y_scale = static_cast<double>(416) / bgr_img.cols;
     auto scale = std::min(x_scale, y_scale);
-    auto h = static_cast<int>(bgr_img.rows * scale);
-    auto w = static_cast<int>(bgr_img.cols * scale);
+    // 直接截断会把 1440×1080 缩成 415×311，而非 416×312。
+    auto resized = [&](int n) { return polar_ ? static_cast<int>(n * scale) : cvRound(n * scale); };
+    const int h = resized(bgr_img.rows), w = resized(bgr_img.cols);
 
     // preproces
     auto input = cv::Mat(416, 416, CV_8UC3, cv::Scalar(0, 0, 0));
@@ -98,7 +86,7 @@ namespace auto_aim
     /// infer (OpenVINO 或 TensorRT, 见 infer())
     cv::Mat output = infer(input);
 
-    return parse(scale, output, raw_img, frame_count);
+    return postprocess(scale, output, raw_img, frame_count);
   }
 
   cv::Mat YOLOV8::infer(const cv::Mat & input_416_bgr)
@@ -114,9 +102,9 @@ namespace auto_aim
     return cv::Mat(output_shape[1], output_shape[2], CV_32F, output_tensor.data()).clone();
   }
 
-  std::list<Armor> YOLOV8::parse(double scale, cv::Mat & output, const cv::Mat & bgr_img, int frame_count)
+  std::list<Armor> YOLOV8::postprocess(double scale, cv::Mat & output, const cv::Mat & bgr_img, int frame_count)
   {
-    // for each row: xywh + classess
+    const float score_threshold = polar_ ? 0.7f : 0.5f;
     cv::transpose(output, output);
 
     std::vector<int> ids;
@@ -129,13 +117,11 @@ namespace auto_aim
       auto scores = output.row(r).colRange(4, 4 + class_num_);
       auto one_key_points = output.row(r).colRange(4 + class_num_, 14);
 
-      std::vector<cv::Point2f> armor_key_points;
-
       double score;
       cv::Point max_point;
       cv::minMaxLoc(scores, nullptr, &score, nullptr, &max_point);
 
-      if (score < score_threshold_) continue;
+      if (score < score_threshold) continue;
 
       auto x = xywh.at<float>(0);
       auto y = xywh.at<float>(1);
@@ -146,21 +132,18 @@ namespace auto_aim
       auto width = static_cast<int>(w / scale);
       auto height = static_cast<int>(h / scale);
 
-      for (int i = 0; i < 4; i++)
-      {
-        float x = one_key_points.at<float>(0, i * 2 + 0) / scale;
-        float y = one_key_points.at<float>(0, i * 2 + 1) / scale;
-        cv::Point2f kp = {x, y};
-        armor_key_points.push_back(kp);
-      }
+      auto & points = armors_key_points.emplace_back(4);
+      for (int i = 0; i < 4; ++i)
+        points[i] = {static_cast<float>(one_key_points.at<float>(0, i * 2) / scale),
+                     static_cast<float>(one_key_points.at<float>(0, i * 2 + 1) / scale)};
+
       ids.emplace_back(max_point.x);
       confidences.emplace_back(score);
       boxes.emplace_back(left, top, width, height);
-      armors_key_points.emplace_back(armor_key_points);
     }
 
     std::vector<int> indices;
-    cv::dnn::NMSBoxes(boxes, confidences, score_threshold_, nms_threshold_, indices);
+    cv::dnn::NMSBoxes(boxes, confidences, score_threshold, nms_threshold_, indices);
 
     std::list<Armor> armors;
     for (const auto & i : indices)
@@ -187,40 +170,10 @@ namespace auto_aim
         continue;
       }
 
-      it->type = get_type(*it);
-      if (!check_type(*it))
-      {
-        it = armors.erase(it);
-        continue;
-      }
-
-      // ★2026-10-03 用传统CV灯条精修角点(与 detection/models/YoloV5.cpp 相同做法)。
-      //   【为什么】YOLO 关键点是回归出来的, 有几个像素误差; 板侧过去时左右灯条在图上挤到一起,
-      //   几个像素就能让 PnP 距离偏 15~25cm、板朝向变化被压扁约 1/3
-      //   (日志 2026-10-03_08-58-31: 一块板经过时 PnP 深度变 0.4~0.8m, 几何上应只有 ~0.07m)。
-      //   这又让 EKF 换板时把转速冲到 2.5~3.0, 慢速时走错高速分支、没瞄到中心就开火。
-      //   精修失败(没找到两根灯条/偏差过大)时 Detector::detect 不改 armor.points, 保留 YOLO 原角点。
-      //   bgr_img 是原图; 开 use_roi 时 armor.points 已经加过 offset, 也是原图坐标, 两者一致。
-      if (use_traditional_)
-      {
-        refine_total_++;
-        if (detector_.detect(*it, bgr_img)) refine_ok_++;
-      }
-
+      // 类型由通过类别过滤的标签直接映射，分类器已排除赛制不允许的标签。
+      it->type = yolov8_type(it->name, classifier_.rmuc_2027());
       it->center_norm = get_center_norm(bgr_img, it->center);
       ++it;
-    }
-
-    if (use_traditional_)
-    {
-      const auto now = std::chrono::steady_clock::now();
-      if (now - refine_report_t_ > std::chrono::seconds(2))
-      {
-        refine_report_t_ = now;
-        tools::logger()->info(
-          "[YOLOV8] 近2秒角点精修 {}/{} 成功 ({:.0f}%)", refine_ok_, refine_total_, refine_total_ ? 100.0 * refine_ok_ / refine_total_ : 0.0);
-        refine_total_ = refine_ok_ = 0;
-      }
     }
 
     if (debug_) draw_detections(bgr_img, armors, frame_count);
@@ -230,31 +183,7 @@ namespace auto_aim
 
   bool YOLOV8::check_name(const Armor & armor) const
   {
-    auto name_ok = armor.name != ArmorName::not_armor;
-    auto confidence_ok = armor.confidence > min_confidence_;
-
-    // 保存不确定的图案，用于分类器的迭代
-    // if (name_ok && !confidence_ok) save(armor);
-
-    return name_ok && confidence_ok;
-  }
-
-  bool YOLOV8::check_type(const Armor & armor) const
-  {
-    if (classifier_.rmuc_2027()) return valid_rmuc_2027(armor.name) && armor.type == ArmorType::small;
-
-    auto name_ok = (armor.type == ArmorType::small) ? (armor.name != ArmorName::one && armor.name != ArmorName::base)
-                                                    : (armor.name != ArmorName::two && armor.name != ArmorName::sentry && armor.name != ArmorName::outpost);
-
-    // 保存异常的图案，用于分类器的迭代
-    // if (!name_ok) save(armor);
-
-    return name_ok;
-  }
-
-  ArmorType YOLOV8::get_type(const Armor & armor)
-  {
-    return yolov8_type(armor.name, classifier_.rmuc_2027());
+    return armor.name != ArmorName::not_armor && armor.confidence > min_confidence_;
   }
 
   cv::Point2f YOLOV8::get_center_norm(const cv::Mat & bgr_img, const cv::Point2f & center) const
@@ -277,33 +206,8 @@ namespace auto_aim
     auto roi_top = std::max<int>(std::min(tl.y, tr.y), 0);
     auto roi_right = std::min<int>(std::max(tr.x, br.x), bgr_img.cols);
     auto roi_bottom = std::min<int>(std::max(bl.y, br.y), bgr_img.rows);
-    auto roi_tl = cv::Point(roi_left, roi_top);
-    auto roi_br = cv::Point(roi_right, roi_bottom);
-    auto roi = cv::Rect(roi_tl, roi_br);
-
-    // 检查ROI是否有效
-    if (roi_left < 0 || roi_top < 0 || roi_right <= roi_left || roi_bottom <= roi_top)
-    {
-      // std::cerr << "Invalid ROI: " << roi << std::endl;
-      return cv::Mat();  // 返回一个空的Mat对象
-    }
-
-    // 检查ROI是否超出图像边界
-    if (roi_right > bgr_img.cols || roi_bottom > bgr_img.rows)
-    {
-      // std::cerr << "ROI out of image bounds: " << roi << " Image size: " << bgr_img.size()
-      //           << std::endl;
-      return cv::Mat();  // 返回一个空的Mat对象
-    }
-
-    return bgr_img(roi);
-  }
-
-  void YOLOV8::save(const Armor & armor) const
-  {
-    auto file_name = fmt::format("{:%Y-%m-%d_%H-%M-%S}", std::chrono::system_clock::now());
-    auto img_path = fmt::format("{}/{}_{}.jpg", save_path_, ARMOR_NAMES[armor.name], file_name);
-    cv::imwrite(img_path, armor.pattern);
+    if (roi_right <= roi_left || roi_bottom <= roi_top) return {};
+    return bgr_img(cv::Rect(roi_left, roi_top, roi_right - roi_left, roi_bottom - roi_top));
   }
 
   void YOLOV8::draw_detections(const cv::Mat & img, const std::list<Armor> & armors, int frame_count) const
@@ -328,30 +232,12 @@ namespace auto_aim
 
   void YOLOV8::sort_keypoints(std::vector<cv::Point2f> & keypoints)
   {
-    if (keypoints.size() != 4)
-    {
-      std::cout << "beyond 4!!" << std::endl;
-      return;
-    }
-
     std::sort(keypoints.begin(), keypoints.end(), [](const cv::Point2f & a, const cv::Point2f & b) { return a.y < b.y; });
 
-    std::vector<cv::Point2f> top_points = {keypoints[0], keypoints[1]};
-    std::vector<cv::Point2f> bottom_points = {keypoints[2], keypoints[3]};
-
-    std::sort(top_points.begin(), top_points.end(), [](const cv::Point2f & a, const cv::Point2f & b) { return a.x < b.x; });
-
-    std::sort(bottom_points.begin(), bottom_points.end(), [](const cv::Point2f & a, const cv::Point2f & b) { return a.x < b.x; });
-
-    keypoints[0] = top_points[0];     // top-left
-    keypoints[1] = top_points[1];     // top-right
-    keypoints[2] = bottom_points[1];  // bottom-right
-    keypoints[3] = bottom_points[0];  // bottom-left
-  }
-
-  std::list<Armor> YOLOV8::postprocess(double scale, cv::Mat & output, const cv::Mat & bgr_img, int frame_count)
-  {
-    return parse(scale, output, bgr_img, frame_count);
+    const auto by_x = [](const auto & a, const auto & b) { return a.x < b.x; };
+    std::sort(keypoints.begin(), keypoints.begin() + 2, by_x);
+    std::sort(keypoints.begin() + 2, keypoints.end(), by_x);
+    std::swap(keypoints[2], keypoints[3]);  // 左上、右上、右下、左下
   }
 
 }  // namespace auto_aim

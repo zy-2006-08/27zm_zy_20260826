@@ -21,27 +21,14 @@ namespace auto_aim
     confirmation_ = Confirmation::idle;
 
     // 不取消尚未到期的换板、急刹保护。
-    // TinyMPC 会沿用上一次迭代，换轨时只清迭代量，不动模型、权重和约束。
-    for (auto * solver : {yaw_solver_, pitch_solver_})
-    {
-      auto & w = *solver->work;
-      w.q.setZero();
-      w.r.setZero();
-      w.p.setZero();
-      w.g.setZero();
-      w.y.setZero();
-      w.v.setZero();
-      w.z.setZero();
-      w.vnew.setZero();
-      w.znew.setZero();
-    }
   }
 
   // 只预测这份副本，不改跟踪线程的目标。没有目标时不输出控制指令。
   Plan Planner::plan(std::optional<Target> observation, double bullet_speed, double gimbal_yaw)
   {
     const auto plan_time = now();
-    if (!observation || (last_plan_t_ && plan_time <= *last_plan_t_))
+    if (!observation || !observation->ekf_x().allFinite() || !std::isfinite(gimbal_yaw) ||
+        !std::isfinite(bullet_speed) || (last_plan_t_ && plan_time <= *last_plan_t_))
     {
       invalidate_track();
       return {false};
@@ -79,11 +66,16 @@ namespace auto_aim
     }
 
     // 普通目标不按转速切换指令来源。前哨站备用期间也继续推进求解器。
-    const Motion followed = solve_mpc(traj, aim.yaw_pitch(0));
+    const auto followed = solve_mpc(traj, aim.yaw_pitch(0));
+    if (!followed)
+    {
+      invalidate_track();
+      return {};
+    }
     const bool outpost_ready = target.name != ArmorName::outpost ||
                                (target.ekf_x()(5) <= 0.09 && target.update_count_ >= 500);
     const auto output_aim = outpost_ready ? aim : outpost_aim(target, 100000);
-    const Motion output = outpost_ready ? followed : Motion::angles_only(output_aim);
+    const Motion output = outpost_ready ? *followed : Motion::angles_only(output_aim);
     debug_xyza = output_aim.xyza;
 
     // 与参考点共用同一预测时刻；前哨站未就绪时的备用输出不参与选板。

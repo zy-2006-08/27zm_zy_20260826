@@ -1,9 +1,8 @@
 #include "YoloV5.hpp"
 
-#include <fmt/chrono.h>
+#include <fmt/format.h>
 #include <yaml-cpp/yaml.h>
 
-#include <filesystem>
 #include <stdexcept>
 
 #include "tools/img_tools.hpp"
@@ -11,29 +10,27 @@
 
 namespace auto_aim
 {
-  YOLOV5::YOLOV5(const std::string & config_path, bool debug) : debug_(debug), detector_(config_path, false)
+  YOLOV5::YOLOV5(const std::string & config_path, bool debug) : YOLOV5(YAML::LoadFile(config_path), debug) {}
+
+  static const YAML::Node & check_config(const YAML::Node & yaml)
   {
-    auto yaml = YAML::LoadFile(config_path);
     if (yaml["rmuc_2027"] && yaml["rmuc_2027"].as<bool>())
       throw std::runtime_error("yolov5 不支持 rmuc_2027，请使用 yolov8");
+    return yaml;
+  }
 
-    model_path_ = yaml["yolov5_model_path"].as<std::string>();
-    device_ = yaml["device"].as<std::string>();
-    binary_threshold_ = yaml["threshold"].as<double>();
+  YOLOV5::YOLOV5(const YAML::Node & yaml, bool debug) : debug_(debug), detector_(check_config(yaml), false)
+  {
     min_confidence_ = yaml["min_confidence"].as<double>();
-    int x = 0, y = 0, width = 0, height = 0;
-    x = yaml["roi"]["x"].as<int>();
-    y = yaml["roi"]["y"].as<int>();
-    width = yaml["roi"]["width"].as<int>();
-    height = yaml["roi"]["height"].as<int>();
     use_roi_ = yaml["use_roi"].as<bool>();
     use_traditional_ = yaml["use_traditional"].as<bool>();
-    roi_ = cv::Rect(x, y, width, height);
-    offset_ = cv::Point2f(x, y);
+    const auto roi = yaml["roi"];
+    roi_ = {roi["x"].as<int>(), roi["y"].as<int>(), roi["width"].as<int>(), roi["height"].as<int>()};
+    offset_ = roi_.tl();
 
-    save_path_ = "imgs";
-    std::filesystem::create_directory(save_path_);
-    auto model = core_.read_model(model_path_);
+    ov::Core core;
+    const auto device = yaml["device"].as<std::string>();
+    auto model = core.read_model(yaml["yolov5_model_path"].as<std::string>());
     ov::preprocess::PrePostProcessor ppp(model);
     auto & input = ppp.input();
 
@@ -45,7 +42,7 @@ namespace auto_aim
 
     // TODO: ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY)
     model = ppp.build();
-    compiled_model_ = core_.compile_model(model, device_, ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY));
+    compiled_model_ = core.compile_model(model, device, ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY));
   }
 
   std::list<Armor> YOLOV5::detect(const cv::Mat & raw_img, int frame_count)
@@ -96,10 +93,10 @@ namespace auto_aim
     auto output_shape = output_tensor.get_shape();
     cv::Mat output(output_shape[1], output_shape[2], CV_32F, output_tensor.data());
 
-    return parse(scale, output, raw_img, frame_count);
+    return postprocess(scale, output, raw_img, frame_count);
   }
 
-  std::list<Armor> YOLOV5::parse(double scale, cv::Mat & output, const cv::Mat & bgr_img, int frame_count)
+  std::list<Armor> YOLOV5::postprocess(double scale, cv::Mat & output, const cv::Mat & bgr_img, int frame_count)
   {
     // for each row: xywh + classess
     std::vector<int> color_ids, num_ids;
@@ -169,7 +166,6 @@ namespace auto_aim
       }
     }
 
-    tmp_img_ = bgr_img;
     for (auto it = armors.begin(); it != armors.end();)
     {
       if (!check_name(*it))
@@ -200,9 +196,6 @@ namespace auto_aim
     auto name_ok = armor.name != ArmorName::not_armor;
     auto confidence_ok = armor.confidence > min_confidence_;
 
-    // 保存不确定的图案，用于神经网络的迭代
-    // if (name_ok && !confidence_ok) save(armor);
-
     return name_ok && confidence_ok;
   }
 
@@ -210,9 +203,6 @@ namespace auto_aim
   {
     auto name_ok = (armor.type == ArmorType::small) ? (armor.name != ArmorName::one && armor.name != ArmorName::base)
                                                     : (armor.name != ArmorName::two && armor.name != ArmorName::sentry && armor.name != ArmorName::outpost);
-
-    // 保存异常的图案，用于神经网络的迭代
-    // if (!name_ok) save(armor);
 
     return name_ok;
   }
@@ -244,24 +234,12 @@ namespace auto_aim
     cv::imshow("detection", detection);
   }
 
-  void YOLOV5::save(const Armor & armor) const
-  {
-    auto file_name = fmt::format("{:%Y-%m-%d_%H-%M-%S}", std::chrono::system_clock::now());
-    auto img_path = fmt::format("{}/{}_{}.jpg", save_path_, ARMOR_NAMES[armor.name], file_name);
-    cv::imwrite(img_path, tmp_img_);
-  }
-
   double YOLOV5::sigmoid(double x)
   {
     if (x > 0)
       return 1.0 / (1.0 + exp(-x));
     else
       return exp(x) / (1.0 + exp(x));
-  }
-
-  std::list<Armor> YOLOV5::postprocess(double scale, cv::Mat & output, const cv::Mat & bgr_img, int frame_count)
-  {
-    return parse(scale, output, bgr_img, frame_count);
   }
 
 }  // namespace auto_aim

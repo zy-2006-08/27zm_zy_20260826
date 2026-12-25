@@ -91,7 +91,7 @@ namespace auto_aim
         return {{float(aim.yaw_pitch(0)), 0, 0}, {float(aim.yaw_pitch(1)), 0, 0}};
       }
     };
-    Motion solve_mpc(const Trajectory & trajectory, double yaw0);
+    std::optional<Motion> solve_mpc(const Trajectory & trajectory, double yaw0);
     struct FireDecision
     {
       bool fire;
@@ -150,8 +150,8 @@ namespace auto_aim
     // arrival time. 0 = on time, >0 = late, <0 = early. Never wraps at 90 deg.
     double debug_fire_pface_deg_ = 0.0;     // 本周期走的是平移开火判断
     private:
-    TinySolver * yaw_solver_;
-    TinySolver * pitch_solver_;
+    TinySolverPtr yaw_solver_;
+    TinySolverPtr pitch_solver_;
 
   };
 

@@ -13,19 +13,23 @@ namespace auto_aim
     if (node) value = node.as<T>();
   }
 
-  static TinySolver * make_solver(double max_acc, const std::array<double, 2> & q, const std::array<double, 1> & r)
+  static TinySolverPtr make_solver(double max_acc, const std::array<double, 2> & q, const std::array<double, 1> & r)
   {
     Eigen::MatrixXd A{{1, DT}, {0, 1}};
     Eigen::MatrixXd B{{0}, {DT}};
     Eigen::VectorXd f{{0, 0}};
     Eigen::Vector2d Q(q.data());
     Eigen::Matrix<double, 1, 1> R(r.data());
-    TinySolver * solver = nullptr;
-    tiny_setup(&solver, A, B, f, Q.asDiagonal(), R.asDiagonal(), 1.0, 2, 1, HORIZON, 0);
+    TinySolver * raw = nullptr;
+    if (tiny_setup(&raw, A, B, f, Q.asDiagonal(), R.asDiagonal(), 1.0, 2, 1, HORIZON, 0) != TINY_OK)
+      throw std::invalid_argument("AutoAim: invalid MPC model or weights");
+    TinySolverPtr solver(raw);
     const auto x_max = Eigen::MatrixXd::Constant(2, HORIZON, 1e17);
     const auto u_max = Eigen::MatrixXd::Constant(1, HORIZON - 1, max_acc);
-    tiny_set_bound_constraints(solver, -x_max, x_max, -u_max, u_max);
-    solver->settings->max_iter = 10;
+    if (tiny_set_bound_constraints(solver.get(), -x_max, x_max, -u_max, u_max) != TINY_OK)
+      throw std::invalid_argument("AutoAim: invalid MPC bounds");
+    // 一轮处理活动约束，不是旧 ADMM 的迭代次数。
+    solver->settings->max_iter = 2 * HORIZON;
     return solver;
   }
 
@@ -37,6 +41,8 @@ namespace auto_aim
 
     vehicle_.yaw_offset = tools::read<double>(yaml, "yaw_offset") / 57.3;
     vehicle_.pitch_offset = tools::read<double>(yaml, "pitch_offset") / 57.3;
+    if (!std::isfinite(vehicle_.yaw_offset) || !std::isfinite(vehicle_.pitch_offset))
+      throw std::invalid_argument("AutoAim: nonfinite angle offset");
     if (const auto limit = yaml["yaw_feedforward_limit_deg_s"]) vehicle_.yaw_vel_limit = limit.as<double>() / 57.3;
     if (!std::isfinite(vehicle_.yaw_vel_limit) || vehicle_.yaw_vel_limit < 0)
       throw std::invalid_argument("AutoAim: invalid yaw feedforward limit");
@@ -64,6 +70,8 @@ namespace auto_aim
 
     const auto max_yaw_acc = tools::read<double>(yaml, "max_yaw_acc");
     const auto max_pitch_acc = tools::read<double>(yaml, "max_pitch_acc");
+    if (!std::isfinite(max_yaw_acc) || !std::isfinite(max_pitch_acc) || max_yaw_acc < 0 || max_pitch_acc < 0)
+      throw std::invalid_argument("AutoAim: invalid MPC acceleration limits");
     const auto q = tools::read<std::array<double, 2>>(yaml, "mpc_Q");
     const auto r = tools::read<std::array<double, 1>>(yaml, "mpc_R");
     yaw_solver_ = make_solver(max_yaw_acc, q, r);

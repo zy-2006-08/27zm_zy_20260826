@@ -4,7 +4,7 @@
 // TensorRT 版 YOLOv8 —— 只在 Jetson 上编译 (CMake 检测到 TensorRT 才定义 TENSOR_RT_MAKE)。
 //
 // 为什么继承 YOLOV8 而不是另写一套:
-//   letterbox 前处理、parse 解码、数字分类、传统CV角点精修、画图这些全部复用父类,
+//   letterbox 前处理、解码、数字分类、画图这些全部复用父类,
 //   这里只替换"网络前向"那一步 (覆盖 infer())。这样 x86(OpenVINO) 和 Jetson(TensorRT)
 //   识别逻辑逐行一致, 两边调好的参数可以直接互用, 差别只剩推理后端本身的数值误差。
 //
@@ -29,7 +29,7 @@ namespace auto_aim
   class YOLOV8TRT : public YOLOV8
   {
     public:
-    YOLOV8TRT(const std::string & config_path, bool debug);
+    YOLOV8TRT(const YAML::Node & yaml, bool debug, const std::string & engine_path);
     ~YOLOV8TRT() override;
 
     YOLOV8TRT(const YOLOV8TRT &) = delete;

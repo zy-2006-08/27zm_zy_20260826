@@ -1,4 +1,5 @@
 add_library(tinympcstatic STATIC
+    box.cpp
     admm.cpp
     tiny_api.cpp
     codegen.cpp

@@ -113,7 +113,12 @@ namespace auto_aim
     return y;
   }
 
-  void Target::update(const Armor & armor)
+  static bool valid_geometry(double r, double l, double dz)
+  {
+    return r > 0.05 && r < 0.5 && l > 0.05 && l < 0.5 && std::abs(dz) < 0.3;
+  }
+
+  void Target::update(const Armor & armor, const Armor * extra)
   {
     const auto & ypd = armor.ypd_in_world;
     const Eigen::VectorXd z{{ypd[0], ypd[1], ypd[2], armor.ypr_in_world[0]}};
@@ -210,6 +215,37 @@ namespace auto_aim
     auto h = [&](const Eigen::VectorXd & x) { return predicted_observation(x, id); };
     ekf_.update(z, h_jacobian(ekf_.x, id), R, h, residual);
     last_update_t_ = t_;
+
+    if (!extra || armor_num_ != 4 || !armor.pose_valid || !extra->pose_valid || diverged() ||
+        extra->color != armor.color || extra->name != name || extra->type != armor_type ||
+        !extra->ypr_in_world.allFinite() || !extra->ypd_in_world.allFinite()) return;
+
+    // 相邻板的内法线正交。板心差投影到两条法线上，必须能还原同一中心的两条合法半径。
+    const double turn = tools::limit_rad(extra->ypr_in_world[0] - z[3]);
+    const int side = turn > 0 ? 1 : -1;
+    if (std::abs(turn - side * CV_PI / 2) >= CV_PI / 4) return;
+    const int neighbor = (id + side + 4) % 4;
+    const double yaw = ekf_.x[6] + id * CV_PI / 2;
+    const Eigen::Vector3d d = extra->xyz_in_world - armor.xyz_in_world;
+    const double r = d.x() * std::cos(yaw) + d.y() * std::sin(yaw);
+    const double l = side * (d.x() * std::sin(yaw) - d.y() * std::cos(yaw));
+    if (!valid_geometry(r, l, d.z())) return;
+
+    const auto predict_neighbor = [&](const Eigen::VectorXd & x) { return predicted_observation(x, neighbor); };
+    const auto H = h_jacobian(ekf_.x, neighbor);
+    const auto noise = measurement_noise(*extra);
+    Eigen::Vector4d second;
+    second << extra->ypd_in_world, extra->ypr_in_world[0];
+    const Eigen::VectorXd y = residual(second, predict_neighbor(ekf_.x));
+    const Eigen::MatrixXd S = H * ekf_.P * H.transpose() + noise;
+    const double distance = y.dot(S.ldlt().solve(y));
+    if (!(distance >= 0 && distance < 9.488)) return;
+
+    // 副观测失败不污染主观测；主板 ID、时间和帧计数不变。
+    auto next = ekf_;
+    next.update(second, H, noise, predict_neighbor, residual, true);
+    if (next.x.allFinite() && next.P.allFinite() && std::isfinite(next.last_nis) &&
+        valid_geometry(next.x[8], next.x[8] + next.x[9], next.x[10])) ekf_ = std::move(next);
   }
 
   // 真正把观测喂进 EKF 的地方。观测量 z 是 4 维：(yaw方位角, pitch俯仰角, distance距离, 板朝向角)。
@@ -279,16 +315,13 @@ namespace auto_aim
   bool Target::diverged() const
   {
     if (!ekf_.x.allFinite() || !ekf_.P.allFinite()) return true;
-    auto r_ok = ekf_.x[8] > 0.05 && ekf_.x[8] < 0.5;
-    auto l_ok = ekf_.x[8] + ekf_.x[9] > 0.05 && ekf_.x[8] + ekf_.x[9] < 0.5;
     // ★2026-09-27: 两层装甲板高度差 x[10] 也纳入发散判断。
     //   实测云台狂震后, 两层板的 id 奇偶被关联错, x[4] 与 x[10] 被拉开:
     //   两层瞄准高度从 0.12 / 0.25 变成 -0.08 / 0.52(x[10] 约 0.6, 真值约 0.13),
     //   而且之后不会自己恢复 —— 这就是"关自瞄后框框乱了"。
     //   原来只检查半径 r / l, 这种发散判不出来, tracker 永远不重建。
     //   阈值 0.3m: 正常平衡步兵/本靶标约 0.1~0.15, 前哨站 x[10]=0.10。
-    auto dz_ok = std::abs(ekf_.x[10]) < 0.3;
-    return !(r_ok && l_ok && dz_ok);
+    return !valid_geometry(ekf_.x[8], ekf_.x[8] + ekf_.x[9], ekf_.x[10]);
   }
 
   int Target::outpost_height_step(int id) const

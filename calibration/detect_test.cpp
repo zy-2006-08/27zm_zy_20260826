@@ -30,7 +30,6 @@
 //    cd build && ./detect_test -y           # 改用 YOLO 神经网络
 //    cd build && ./detect_test -y -m=yolo7  # 指定后端：yolov5/yolov8/yolo11/yolo7
 //                                           # yolo7 = 修正关键点排序的 v8，见 vision/detection/models/YoloV8Variant.hpp
-//    键盘：q 退出   空格 存当前帧   t 切换传统CV/YOLO   p 打印一次详细信息
 //
 //  两条识别路径的区别（调参前必须搞清）：
 //    传统CV  二值化 -> 找轮廓 -> 筛灯条 -> 配对 -> 筛装甲板 -> 认数字
@@ -45,6 +44,7 @@
 
 #include <chrono>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <ctime>
 #include <thread>
@@ -113,7 +113,7 @@ int main(int argc, char * argv[])
   }
   auto config_path = cli.get<std::string>(0);
   // 默认传统 CV 便于看几何参数的影响；实车主程序使用 YOLO。
-  bool use_traditional = !cli.has("yolo");
+  const bool use_traditional = !cli.has("yolo");
 
   // -m 指定模型时，把 yaml 复制一份改掉 yolo_name 再用，避免手改配置文件。
   // 这样能一条命令切换 yolov8 / yolo7 做对比，原始 yaml 保持不动。
@@ -121,8 +121,8 @@ int main(int argc, char * argv[])
   const auto config = tools::load(config_path);
   const bool rmuc_2027 = config["rmuc_2027"] && config["rmuc_2027"].as<bool>();
   if (rmuc_2027 && (use_traditional || (!model_override.empty() && model_override != "yolov8") ||
-                    config["yolo_name"].as<std::string>() != "yolov8" || config["use_traditional"].as<bool>())) {
-    tools::logger()->error("2027 验证仅用 YOLOv8，关闭 use_traditional；运行 ./detect_test -y ../configs/Detection2027.yaml");
+                    config["yolo_name"].as<std::string>() != "yolov8")) {
+    tools::logger()->error("2027 验证仅用 YOLOv8；运行 ./detect_test -y ../configs/Detection2027.yaml");
     return 1;
   }
   if (!model_override.empty()) {
@@ -135,6 +135,8 @@ int main(int argc, char * argv[])
     if (pos != std::string::npos) {
       auto eol = content.find('\n', pos);
       content.replace(pos, eol - pos, "yolo_name: " + model_override);
+      // 仅 -m=yolov5 复用旧测试预设，显式设置优先。
+      if (model_override == "yolov5" && !config["use_traditional"]) content += "\nuse_traditional: true\n";
       std::ofstream dst(tmp_path);
       dst << content;
       dst.close();
@@ -146,14 +148,13 @@ int main(int argc, char * argv[])
     }
   }
 
+  std::optional<auto_aim::YOLO> yolo;
+  std::optional<auto_aim::Detector> detector;
+  if (use_traditional) detector.emplace(config_path, false);
+  else yolo.emplace(config_path, false);
+
   io::Camera::initSDK();
   io::Camera camera(config_path);
-
-  // 识别器由命令行选择。
-  // debug=false：两者的 debug 模式会自己弹调试窗口（传统CV 还会无条件弹 binary_img），
-  // 关掉以免和本程序的主窗口抢焦点、看不清。
-  auto_aim::YOLO yolo(config_path, false);
-  auto_aim::Detector detector(config_path, false);
 
   tools::logger()->info("识别器：{}，在终端按 Ctrl+C 退出", use_traditional ? "传统CV" : "YOLO");
 
@@ -293,7 +294,7 @@ int main(int argc, char * argv[])
     frame_count++;
 
     auto t_start = std::chrono::steady_clock::now();
-    auto armors = use_traditional ? detector.detect(img, frame_count) : yolo.detect(img, frame_count);
+    auto armors = detector ? detector->detect(img, frame_count) : yolo->detect(img, frame_count);
     auto t_end = std::chrono::steady_clock::now();
     double detect_ms = std::chrono::duration<double, std::milli>(t_end - t_start).count();
 

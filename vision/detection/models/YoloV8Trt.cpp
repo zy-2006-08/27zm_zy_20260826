@@ -1,7 +1,5 @@
 #include "YoloV8Trt.hpp"
 
-#include <yaml-cpp/yaml.h>
-
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -34,12 +32,9 @@ namespace auto_aim
     }
   }  // namespace
 
-  YOLOV8TRT::YOLOV8TRT(const std::string & config_path, bool debug) : YOLOV8(config_path, debug, false)
+  YOLOV8TRT::YOLOV8TRT(const YAML::Node & yaml, bool debug, const std::string & engine_path)
+  : YOLOV8(yaml, debug, Mode::external)
   {
-    auto yaml = YAML::LoadFile(config_path);
-    const std::string engine_path =
-      yaml["yolov8_engine_path"] ? yaml["yolov8_engine_path"].as<std::string>() : "../assets/yolov8_fp16.engine";
-
     std::ifstream f(engine_path, std::ios::binary);
     if (!f)
       throw std::runtime_error(

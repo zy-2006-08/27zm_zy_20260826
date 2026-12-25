@@ -97,6 +97,38 @@ int main(int argc, char ** argv)
     return failures ? 1 : 0;
   }
   {
+    auto primary = observation(ArmorName::three);
+    primary.pose_valid = true;
+    auto neighbor = primary;
+    neighbor.xyz_in_world = {4.73, -.23, .3};
+    neighbor.ypd_in_world = tools::xyz2ypd(neighbor.xyz_in_world);
+    neighbor.ypr_in_world[0] = CV_PI / 2;
+    auto single = first, paired = first;
+    single.update(primary);
+    paired.update(primary, &neighbor);
+    check(paired.ekf().P(9, 9) < single.ekf().P(9, 9) && paired.last_armor_id() == single.last_armor_id(),
+          "adjacent observation refines second radius without replacing primary");
+    check(paired.ekf().recent_nis_failures == single.ekf().recent_nis_failures,
+          "two observations count as one frame");
+    auto ignored = [&](const Armor & extra) {
+      auto t = first;
+      t.update(primary, &extra);
+      return t.ekf_x() == single.ekf_x() && t.ekf().P == single.ekf().P &&
+             t.ekf().recent_nis_failures == single.ekf().recent_nis_failures;
+    };
+    check(ignored(primary), "duplicate observation ignored");
+    auto bad = neighbor;
+    bad.pose_valid = false;
+    check(ignored(bad), "invalid secondary preserves primary");
+    bad = neighbor;
+    bad.xyz_in_world[0] += 2.;
+    bad.ypd_in_world = tools::xyz2ypd(bad.xyz_in_world);
+    check(ignored(bad), "same class with incompatible center ignored");
+    bad = neighbor;
+    bad.ypr_in_world[0] = std::numeric_limits<double>::quiet_NaN();
+    check(ignored(bad), "nonfinite secondary preserves primary");
+  }
+  {
     Solver solver(config);
     char path[] = "planner-tracker-XXXXXX";
     const int fd = mkstemp(path);
@@ -262,12 +294,26 @@ int main(int argc, char ** argv)
     };
     check(rejected_setting("mpc_Q", "[1]"), "reject undersized state weights");
     check(rejected_setting("mpc_R", "[1,2]"), "reject oversized input weights");
+    check(rejected_setting("mpc_Q", "[-1,0]"), "reject negative state weight");
+    check(rejected_setting("mpc_R", "[.nan]"), "reject nonfinite input weight");
+    check(rejected_setting("max_pitch_acc", "-1"), "reject negative acceleration bound");
+    check(rejected_setting("yaw_offset", ".inf"), "reject nonfinite angle offset");
     check(rejected_setting("yaw_feedforward_limit_deg_s", ".nan"), "reject nonfinite feedforward limit");
     check(rejected_setting("yaw_feedforward_limit_deg_s", "-1"), "reject negative feedforward limit");
     for (const char * key : retired_planner_keys)
       check(rejected_setting(key, "1"), key);
 
     Planner normal(config);
+    Planner guarded(config);
+    check(sample(guarded, first, 0).control, "finite input accepted");
+    guarded.clock_override = start + 5ms;
+    const auto bad_feedback = guarded.plan(first, 24.4, std::numeric_limits<double>::quiet_NaN());
+    auto corrupted = first;
+    state(corrupted)[7] = std::numeric_limits<double>::infinity();
+    const auto bad_state = sample(guarded, corrupted, 10);
+    const auto after_invalid = sample(guarded, first, 15);
+    check(!bad_feedback.control && !bad_feedback.fire && !bad_state.control && !bad_state.fire &&
+          after_invalid.control && !after_invalid.fire, "invalid MPC input blocks stale output and requires fresh confirmation");
     auto angled = observation(ArmorName::three);
     angled.ypr_in_world[0] = .55;
     Target t(angled, start, .23, 4, Eigen::VectorXd::Ones(11));

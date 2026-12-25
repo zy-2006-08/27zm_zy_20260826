@@ -30,6 +30,7 @@ typedef Matrix<tinytype, Dynamic, 1> tinyVector;
 typedef struct {
     int iter;
     int solved;
+    // Both matrices are empty unless the latest solve succeeded for these inputs.
     tinyMatrix x; // nx x N
     tinyMatrix u; // nu x N-1
 } TinySolution;
@@ -182,6 +183,7 @@ typedef struct {
     tinytype dual_residual_input;
     int status;
     int iter;
+    unsigned rejected_inputs; // Append to keep the existing positional initializer order.
 } TinyWorkspace;
 
 /**

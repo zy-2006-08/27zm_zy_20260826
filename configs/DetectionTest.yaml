@@ -24,7 +24,6 @@ yolov5_model_path: ../assets/yolov5.xml
 classify_model: ../assets/tiny_resnet.onnx  # 数字分类模型
 device: CPU  # 推理设备
 min_confidence: 0.8  # 传统识别与 YOLO 共用的最低置信度
-use_traditional: true  # YOLO 角点精修，不是测试程序的识别模式开关
 
 # 检测区域｜开启后按左上角 x、y 和宽高裁剪（像素），关闭时仍保留坐标供初始化。
 use_roi: false
@@ -34,7 +33,7 @@ roi:
   width: 600
   height: 600
 
-# 灯条筛选｜背景也被点亮时检查曝光与灰度阈值；灯条漏检时再核对形状限制。
+# 传统识别与旧模型使用以下灯条和配对参数，YOLOv8 不读取。
 threshold: 150  # 灰度须大于此值才保留
 max_angle_error: 45  # 偏离竖直的角度上限（°）
 min_lightbar_ratio: 1.5  # 灯条长宽比下限

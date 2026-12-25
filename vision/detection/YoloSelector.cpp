@@ -23,7 +23,7 @@ namespace auto_aim
 {
   YOLO::YOLO(const std::string & config_path, bool debug)
   {
-    auto yaml = YAML::LoadFile(config_path);
+    const auto yaml = YAML::LoadFile(config_path);
     auto yolo_name = yaml["yolo_name"].as<std::string>();
 
 #ifdef OPENVINO_MAKE
@@ -42,37 +42,31 @@ namespace auto_aim
       if (backend == "auto" && !use_trt)
         tools::logger()->warn("[YOLO] 本机支持 TensorRT 但没有 {}, 回退 OpenVINO(慢)。生成: bash devTools/build_trt_engine.sh", engine);
       if (use_trt)
-        yolo_ = std::make_unique<YOLOV8TRT>(config_path, debug);
+        yolo_ = std::make_unique<YOLOV8TRT>(yaml, debug, engine);
       else
-        yolo_ = std::make_unique<YOLOV8>(config_path, debug);
+        yolo_ = std::make_unique<YOLOV8>(yaml, debug);
 #else
       const bool use_trt = false;
       if (backend == "tensorrt") throw std::runtime_error("yolov8_backend: tensorrt, 但本机没装 TensorRT (只有 Jetson 支持)");
-      yolo_ = std::make_unique<YOLOV8>(config_path, debug);
+      yolo_ = std::make_unique<YOLOV8>(yaml, debug);
 #endif
       tools::logger()->info("[YOLO] yolov8 推理后端: {}", use_trt ? "TensorRT (GPU)" : "OpenVINO (CPU)");
     }
 
     else if (yolo_name == "yolo11")
     {
-      yolo_ = std::make_unique<YOLO11>(config_path, debug);
+      yolo_ = std::make_unique<YOLO11>(yaml, debug);
     }
 
     else if (yolo_name == "yolov5")
     {
-      yolo_ = std::make_unique<YOLOV5>(config_path, debug);
+      yolo_ = std::make_unique<YOLOV5>(yaml, debug);
     }
 
-    // yolo7 不是 YOLOv7 网络，加载的仍是 assets/yolov8.xml。
-    // 它是 YOLOV8 的副本，只把 sort_keypoints 换成极角排序，
-    // 用来验证/修正「装甲板 roll 超过 22° 就识别不到」。详见 detection/models/YoloV8Variant.hpp。
-    //
-    // 同时接受 "yolov7" 这个写法：旁边三个后端都叫 yolov5 / yolov8 / yolo11，
-    // 顺手写成 yolov7 很自然（而且 YOLOv7 确实是个真实存在的网络，更容易混）。
-    // 两种写法都指向同一个 YOLO7，避免因为一个字母排查半天。
+    // 旧的 v8 极角排序对照，两个配置名都保留。
     else if (yolo_name == "yolo7" || yolo_name == "yolov7")
     {
-      yolo_ = std::make_unique<YOLO7>(config_path, debug);
+      yolo_ = std::make_unique<YOLO7>(yaml, debug);
     }
 
     else

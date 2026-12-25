@@ -50,7 +50,6 @@ yolov8_model_path: ../assets/yolov8.xml
 classify_model: ../assets/tiny_resnet.onnx  # 数字分类模型
 device: CPU  # 推理设备
 min_confidence: 0.8  # 最低置信度
-use_traditional: true  # 用传统灯条检测精修 YOLO 角点
 
 # 检测区域｜开启后按左上角 x、y 和宽高裁剪（像素），关闭时仍保留坐标供初始化。
 use_roi: false
@@ -59,19 +58,6 @@ roi:
   y: 50
   width: 600
   height: 600
-
-# 灯条筛选｜背景也被点亮时检查曝光与灰度阈值；灯条漏检时再核对形状限制。
-threshold: 150  # 灰度须大于此值才保留
-max_angle_error: 45  # 偏离竖直的角度上限（°）
-min_lightbar_ratio: 1.5  # 灯条长宽比下限
-max_lightbar_ratio: 20  # 灯条长宽比上限
-min_lightbar_length: 8  # 灯条长度下限（像素）
-
-# 传统识别配对｜两根灯条能否组成装甲板。检测器初始化也需要这些字段。
-min_armor_ratio: 1  # 装甲板宽高比下限
-max_armor_ratio: 5  # 装甲板宽高比上限
-max_side_ratio: 1.5  # 两根灯条的长度比上限
-max_rectangular_error: 25  # 灯条与连线偏离直角的上限（°）
 
 # 跟踪｜误锁时检查确认帧数，短暂遮挡就丢失时检查允许丢帧数。
 min_detect_count: 5  # 连续检测确认帧数

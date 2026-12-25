@@ -4,6 +4,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <filesystem>
+#include <numeric>
 
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
@@ -21,10 +22,10 @@ namespace auto_aim
   //   -> 同色灯条两两配对成板 -> 几何筛选 -> 认数字 -> 共用灯条去重
   // 每一步的阈值基本都来自 yaml，构造函数读的就是它们。
   // ============================================================================
-  Detector::Detector(const std::string & config_path, bool debug) : classifier_(config_path), debug_(debug)
-  {
-    auto yaml = YAML::LoadFile(config_path);
+  Detector::Detector(const std::string & config_path, bool debug) : Detector(YAML::LoadFile(config_path), debug) {}
 
+  Detector::Detector(const YAML::Node & yaml, bool debug) : classifier_(yaml), debug_(debug)
+  {
     threshold_ = yaml["threshold"].as<double>();
     max_angle_error_ = yaml["max_angle_error"].as<double>() / 57.3;  // degree to rad
     min_lightbar_ratio_ = yaml["min_lightbar_ratio"].as<double>();
@@ -37,7 +38,6 @@ namespace auto_aim
     max_rectangular_error_ = yaml["max_rectangular_error"].as<double>() / 57.3;  // degree to rad
 
     save_path_ = "patterns";
-    std::filesystem::create_directory(save_path_);
   }
 
   std::list<Armor> Detector::detect(const cv::Mat & bgr_img, int frame_count)
@@ -56,9 +56,7 @@ namespace auto_aim
     // 进行二值化
     cv::Mat binary_img;
     cv::threshold(gray_img, binary_img, threshold_, 255, cv::THRESH_BINARY);
-    // ★这个窗口没有 debug_ 开关，是**无条件弹出**的（本函数末尾的 show_result 才受 debug_ 控制）。
-    // 调 threshold 时正好盯着它看二值化效果。
-    cv::imshow("binary_img", binary_img);
+    if (debug_) cv::imshow("binary_img", binary_img);
 
     // 【第 3 步】找轮廓：把白色区域的外边界提取成点集。
     // RETR_EXTERNAL 只取最外层（灯条内部的空洞不关心）；
@@ -414,6 +412,7 @@ namespace auto_aim
 
   void Detector::save(const Armor & armor) const
   {
+    std::filesystem::create_directory(save_path_);
     auto file_name = fmt::format("{:%Y-%m-%d_%H-%M-%S}", std::chrono::system_clock::now());
     auto img_path = fmt::format("{}/{}_{}.jpg", save_path_, ARMOR_NAMES[armor.name], file_name);
     cv::imwrite(img_path, armor.pattern);

@@ -1,4 +1,4 @@
-"""隔离构建只带工作树中仍存在的跟踪文件，保留 NUL 分隔的文件名。"""
+"""隔离构建只带跟踪文件与明确列出的新增编译依赖，保留 NUL 分隔的文件名。"""
 from pathlib import Path
 import subprocess
 import sys
@@ -6,6 +6,11 @@ import sys
 
 def snapshot(paths):
     names = subprocess.check_output(['git', 'ls-files', '-z', '--', *paths]).decode().split('\0')[:-1]
+    # 候选补丁未暂存时 git ls-files 不包含新增的求解器文件。
+    if 'vision' in paths:
+        for name in ('vision/planning/tinympc/box.cpp', 'vision/planning/tinympc/box.hpp'):
+            if name not in names:
+                names.append(name)
     files = []
     for name in names:
         path = Path(name)

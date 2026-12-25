@@ -2,6 +2,8 @@
 #include <fmt/core.h>  //字符串格式化
 
 #include <atomic>
+#include <cstdio>
+#include <exception>
 #include <chrono>              // C++ 的时间库
 #include <optional>
 #include <opencv2/opencv.hpp>  //OpenCV，图像处理库。OpenCV 是什么：一个装满了" 图像操作函数"的工具箱。读图、画线、画圆、缩放、显示窗口，全靠它
@@ -15,7 +17,6 @@
 #include "RobotDebug.hpp"
 #include "hardware/camera.hpp"                       // 第 9 行：相机驱动，负责从大恒相机取图
 #include "hardware/gimbal/gimbal.hpp"                // 第 10 行：串口通信，跟你的 C 板收发数据
-#include "vision/detection/TraditionalDetector.hpp"  // 传统 CV 装甲板识别器
 #include "vision/detection/YoloSelector.hpp"         // 神经网络识别器
 #include "vision/tracking/PoseSolver.hpp"            // 坐标解算（像素 → 三维世界坐标）
 #include "vision/tracking/ArmorTracker.hpp"          // 目标跟踪 + 卡尔曼滤波
@@ -93,7 +94,6 @@ int main(int argc, char * argv[])
   // 默认关闭保帧率; 调识别时在 yaml 里加 yolo_debug: true 即可打开。
   const bool yolo_debug = cfg["yolo_debug"] ? cfg["yolo_debug"].as<bool>() : false;
   auto_aim::YOLO yolo(config_path, yolo_debug);  //true 通常是 "debug 模式"开关，会让它多画点东西/多打日志
-  auto_aim::Detector detector(config_path, true);
   auto_aim::Solver solver(config_path);             //坐标解算器，这是视觉最核心也最难理解的一块。它干的事：
                                                     // 已知装甲板在图像上的 4 个角点（像素坐标），已知装甲板的真实物理尺寸（比如 135mm × 55mm），已知相机的内参矩阵和畸变系数（标定标出来的），就能反算出"这块装甲板在相机前方多远、偏左偏右多少、朝向如何"。这个过程叫 PnP（Perspective-n-Point）。
   auto_aim::Tracker tracker(config_path, &solver);  //创建跟踪器，并把 solver 的地址交给它（&solver 取地址，跟 C 一样），因为跟踪器需要用解算器把装甲板转成世界坐标。
@@ -129,8 +129,8 @@ int main(int argc, char * argv[])
   // 电控类比：视觉线程像"传感器采样任务"，plan_thread 像固定周期的控制中断，
   // 两者用一个共享变量解耦——只是这里的共享变量做了线程安全封装。
   // ============================================================================
-  std::atomic<bool> quit = false;  //线程退出标志。用 atomic 因为主线程写它、plan_thread 读它。等于 volatile bool，但保证了原子性。
-  auto plan_thread = std::thread([&]() {
+  std::atomic<bool> quit = false;
+  auto run_planner = [&]() {
     auto t0 = std::chrono::steady_clock::now();  // 调试曲线横轴的时间零点。
     auto next_probe = t0;
     auto next_clock_log = t0 + 2s;
@@ -308,7 +308,7 @@ int main(int argc, char * argv[])
       else
         std::this_thread::sleep_for(5ms);
     }
-  });
+  };
 
   cv::Mat img;  //*cv::Mat 是 OpenCV 最核心的类型：一张图。*
   std::chrono::steady_clock::time_point t;
@@ -319,8 +319,20 @@ int main(int argc, char * argv[])
   int processed = 0, detected = 0, filtered = 0, solved = 0;
   frame_timing::Time previous_observation{};
   int dropped = 0;
+  std::exception_ptr plan_error, vision_error;
+  std::thread plan_thread([&] {
+    try { run_planner(); }
+    catch (...)
+    {
+      plan_error = std::current_exception();
+      quit = true;
+    }
+  });
+  // 任一线程抛异常都走同一退出路径，先回收线程，再报告错误。
   while (!exiter.exit())
+  try
   {
+    if (quit) break;
     io::CameraTiming timing;
     if (!camera.try_read(img, t, &timing))
     {
@@ -369,10 +381,6 @@ int main(int argc, char * argv[])
     //   (日志特征: vyaw=0.000 且 r=0.200 初值反复出现),
     //   EKF 拿不到连续观测 -> r/vyaw 乱跳 -> 瞄准点乱飞 -> 重投影红框飞出画面。
     //   上面这些都是识别率低的【下游症状】, 不修识别率, 调 tracker 参数没有意义。
-    //
-    // 【为什么保留 use_traditional: true】
-    //   YOLO 路径内部仍会用传统 CV 精修角点（见 vision/detection/models/YoloV8.cpp），
-    //   这对 PnP 精度很重要, 不要因为切到神经网络就把它关掉。
     //
     // 【模型选择】由 yaml 的 yolo_name 决定(当前 yolov8), 模型文件
     //   ../assets/yolov8.xml + .bin, 推理设备 device: CPU。
@@ -464,6 +472,11 @@ int main(int argc, char * argv[])
     if (key == 'q') break;
     if (key == 'r') gimbal.toggle_debug_mode();
   }
+  catch (...)
+  {
+    vision_error = std::current_exception();
+    break;
+  }
   quit = true;
   if (plan_thread.joinable()) plan_thread.join();
 
@@ -473,5 +486,12 @@ int main(int argc, char * argv[])
   // 最后发一包"停止控制"给电控。
   gimbal.sb_send(false, false, current_state.yaw / 57.3f, 0.0f, 0.0f, current_state.pitch / 57.3f, 0.0f, 0.0f, 0, 0, 0);
 
-  return 0;
+  for (auto error : {plan_error, vision_error})
+  {
+    if (!error) continue;
+    try { std::rethrow_exception(error); }
+    catch (const std::exception & e) { std::fprintf(stderr, "RobotMain: %s\n", e.what()); }
+    catch (...) { std::fprintf(stderr, "RobotMain: unknown exception\n"); }
+  }
+  return (plan_error || vision_error) ? 1 : 0;
 }

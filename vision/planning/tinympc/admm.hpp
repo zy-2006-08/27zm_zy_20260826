@@ -1,6 +1,31 @@
 #pragma once
 
 #include "types.hpp"
+#include <cmath>
+
+enum TinyResult { TINY_OK = 0, TINY_LIMIT = 1, TINY_INVALID = 2, TINY_NUMERIC = 3 };
+
+inline bool valid_budget(double pri, double dual, int iterations, int interval) {
+    return std::isfinite(pri) && pri > 0 && std::isfinite(dual) && dual > 0 &&
+           interval > 0 && iterations >= interval;
+}
+
+inline bool valid_matrix(const tinyMatrix &m, int rows, int cols) {
+    return m.rows() == rows && m.cols() == cols && m.allFinite();
+}
+
+inline bool valid_bounds(const tinyMatrix &lo, const tinyMatrix &hi, int rows, int cols) {
+    return valid_matrix(lo, rows, cols) && valid_matrix(hi, rows, cols) && (lo.array() <= hi.array()).all();
+}
+
+inline int invalidate_solution(TinySolver *s, int result) {
+    s->solution->solved = 0;
+    s->solution->iter = result == TINY_OK ? 0 : s->work->iter;
+    s->solution->x.resize(0, 0);
+    s->solution->u.resize(0, 0);
+    s->work->status = 11; // TINY_UNSOLVED
+    return result;
+}
 
 #ifdef __cplusplus
 extern "C" {

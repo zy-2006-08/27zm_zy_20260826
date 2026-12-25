@@ -16,12 +16,11 @@ namespace auto_aim
   {
     public:
     Detector(const std::string & config_path, bool debug = true);
+    Detector(const YAML::Node & yaml, bool debug);
 
     std::list<Armor> detect(const cv::Mat & bgr_img, int frame_count = -1);
 
     bool detect(Armor & armor, const cv::Mat & bgr_img);
-
-    friend class YOLOV8;
 
     private:
     Classifier classifier_;

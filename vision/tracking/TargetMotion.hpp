@@ -36,7 +36,8 @@ namespace auto_aim
     std::chrono::steady_clock::time_point last_measurement() const { return last_update_t_; }
     // 一次建轨一个编号。预测和跨线程复制保留编号，同车号重新建轨也会换号。
     std::uint64_t track_id() const { return track_id_; }
-    void update(const Armor & armor);
+    int armor_count() const { return armor_num_; }
+    void update(const Armor & armor, const Armor * extra = nullptr);
 
     const Eigen::VectorXd & ekf_x() const { return ekf_.x; }
     const tools::ExtendedKalmanFilter & ekf() const;

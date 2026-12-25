@@ -1,7 +1,20 @@
 #pragma once
 
 #include <iostream>
+#include <memory>
 #include "admm.hpp"
+
+// Only tiny_setup allocates these objects; generated solvers use static storage.
+struct TinySolverDeleter {
+    void operator()(TinySolver *s) const noexcept {
+        delete s->solution;
+        delete s->cache;
+        delete s->settings;
+        delete s->work;
+        delete s;
+    }
+};
+using TinySolverPtr = std::unique_ptr<TinySolver, TinySolverDeleter>;
 
 #ifdef __cplusplus
 extern "C" {

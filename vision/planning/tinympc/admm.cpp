@@ -271,13 +271,51 @@ bool termination_condition(TinySolver *solver)
 }
 
 
+// Projection enforces the boxes separately; the returned pair must also follow the model.
+static bool follows_model(const TinyWorkspace &w, double tol)
+{
+    tinyVector next(w.nx);
+    for (int i = 0; i < w.N - 1; ++i) {
+        next.noalias() = w.Adyn.lazyProduct(w.vnew.col(i)) + w.Bdyn.lazyProduct(w.znew.col(i)) + w.fdyn;
+        if (!next.allFinite() || (next - w.vnew.col(i+1)).cwiseAbs().maxCoeff() >= tol)
+            return false;
+    }
+    return true;
+}
+
+static int numeric_failure(TinySolver *s)
+{
+    // Cold start the next call without changing x0, references, bounds or the model.
+    auto &w = *s->work;
+    w.v.setZero(); w.vnew.setZero(); w.g.setZero();
+    w.z.setZero(); w.znew.setZero(); w.y.setZero();
+    w.x.rightCols(w.N-1).setZero(); w.u.setZero();
+    w.q.setZero(); w.r.setZero(); w.p.setZero(); w.d.setZero();
+    w.primal_residual_state = w.primal_residual_input = 0;
+    w.dual_residual_state = w.dual_residual_input = 0;
+    return invalidate_solution(s, TINY_NUMERIC);
+}
+
 int solve(TinySolver *solver)
 {
-    // Initialize variables
+    if (!solver || !solver->solution || !solver->work || !solver->settings || !solver->cache)
+        return TINY_INVALID;
     solver->solution->solved = 0;
     solver->solution->iter = 0;
     solver->work->status = 11; // TINY_UNSOLVED
     solver->work->iter = 0;
+    auto &w = *solver->work;
+    const auto &opt = *solver->settings;
+    if (w.rejected_inputs || !valid_budget(opt.abs_pri_tol, opt.abs_dua_tol, opt.max_iter, opt.check_termination) ||
+        !std::isfinite(solver->cache->rho) || solver->cache->rho <= 0 ||
+        !w.x.col(0).allFinite() || !valid_matrix(w.Xref, w.nx, w.N) || !valid_matrix(w.Uref, w.nu, w.N-1) ||
+        (opt.en_state_bound && (!valid_bounds(w.x_min, w.x_max, w.nx, w.N) ||
+            (w.x.col(0).array() < w.x_min.col(0).array()).any() ||
+            (w.x.col(0).array() > w.x_max.col(0).array()).any())) ||
+        (opt.en_input_bound && !valid_bounds(w.u_min, w.u_max, w.nu, w.N-1)))
+        return invalidate_solution(solver, TINY_INVALID);
+    if (!w.v.allFinite() || !w.z.allFinite() || !w.vnew.allFinite() || !w.znew.allFinite() ||
+        !w.g.allFinite() || !w.y.allFinite()) return numeric_failure(solver);
 
     // Setup for adaptive rho
     RhoAdapter adapter;
@@ -311,19 +349,25 @@ int solve(TinySolver *solver)
 
     for (int i = 0; i < solver->settings->max_iter; i++)
     {
+        // Read this call's references before even the first convergence check.
+        update_linear_cost(solver);
+        if (!w.q.allFinite() || !w.r.allFinite() || !w.p.col(w.N-1).allFinite())
+            return numeric_failure(solver);
+
         // Solve linear system with Riccati and roll out to get new trajectory
         backward_pass_grad(solver);
 
         forward_pass(solver);
+        if (!w.p.allFinite() || !w.d.allFinite() || !w.x.allFinite() || !w.u.allFinite())
+            return numeric_failure(solver);
 
         // Project slack variables into feasible domain
         update_slack(solver);
 
         // Compute next iteration of dual variables
         update_dual(solver);
-
-        // Update linear control cost terms using reference trajectory, duals, and slack variables
-        update_linear_cost(solver);
+        if (!w.vnew.allFinite() || !w.znew.allFinite() || !w.g.allFinite() || !w.y.allFinite())
+            return numeric_failure(solver);
 
         solver->work->iter += 1;
 
@@ -360,8 +404,14 @@ int solve(TinySolver *solver)
         z_prev = solver->work->znew;
         v_prev = solver->work->vnew;
 
-        // Check for whether cost is minimized by calculating residuals
-        if (termination_condition(solver)) {
+        // Compare against the previous iterate, then commit even on early return.
+        const bool converged = termination_condition(solver);
+        if (!std::isfinite(w.primal_residual_state) || !std::isfinite(w.primal_residual_input) ||
+            !std::isfinite(w.dual_residual_state) || !std::isfinite(w.dual_residual_input))
+            return numeric_failure(solver);
+        solver->work->v = solver->work->vnew;
+        solver->work->z = solver->work->znew;
+        if (converged && follows_model(w, opt.abs_pri_tol)) {
             solver->work->status = 1; // TINY_SOLVED
 
             // Save solution
@@ -375,17 +425,9 @@ int solve(TinySolver *solver)
             return 0;
         }
 
-        // Save previous slack variables
-        solver->work->v = solver->work->vnew;
-        solver->work->z = solver->work->znew;
-      
     }
-    
-    solver->solution->iter = solver->work->iter;
-    solver->solution->solved = 0;
-    solver->solution->x = solver->work->vnew;
-    solver->solution->u = solver->work->znew;
-    return 1;
+
+    return invalidate_solution(solver, TINY_LIMIT);
 }
 
 } /* extern "C" */

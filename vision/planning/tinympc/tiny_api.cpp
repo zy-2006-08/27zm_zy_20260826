@@ -21,25 +21,20 @@ static int check_dimension(std::string matrix_name, std::string rows_or_columns,
 int tiny_setup(TinySolver** solverp,
                 tinyMatrix Adyn, tinyMatrix Bdyn, tinyMatrix fdyn, tinyMatrix Q, tinyMatrix R, 
                 tinytype rho, int nx, int nu, int N, int verbose) {
+    if (!solverp || nx < 1 || nu < 1 || N < 2 || !std::isfinite(rho) || rho <= 0 ||
+        !valid_matrix(Adyn, nx, nx) || !valid_matrix(Bdyn, nx, nu) || !valid_matrix(fdyn, nx, 1) ||
+        !valid_matrix(Q, nx, nx) || !valid_matrix(R, nu, nu) ||
+        (Q.diagonal().array() < 0).any() || (R.diagonal().array() < 0).any()) return TINY_INVALID;
 
-    TinySolution *solution = new TinySolution();
-    TinyCache *cache = new TinyCache();
-    TinySettings *settings = new TinySettings();
-    TinyWorkspace *work = new TinyWorkspace();
-    TinySolver *solver = new TinySolver();
-
-    solver->solution = solution;
-    solver->cache = cache;
-    solver->settings = settings;
-    solver->work = work;
-
-    *solverp = solver;
+    TinySolverPtr solver(new TinySolver{});
+    auto *solution = solver->solution = new TinySolution();
+    auto *cache = solver->cache = new TinyCache();
+    auto *settings = solver->settings = new TinySettings();
+    auto *work = solver->work = new TinyWorkspace();
 
     // Initialize solution
     solution->iter = 0;
     solution->solved = 0;
-    solution->x = tinyMatrix::Zero(nx, N);
-    solution->u = tinyMatrix::Zero(nu, N-1);
 
     // Initialize settings
     tiny_set_default_settings(settings);
@@ -49,21 +44,7 @@ int tiny_setup(TinySolver** solverp,
     work->nu = nu;
     work->N = N;
 
-    // Make sure arguments are the correct shapes
-    int status = 0;
-    status |= check_dimension("State transition matrix (A)", "rows", Adyn.rows(), nx);
-    status |= check_dimension("State transition matrix (A)", "columns", Adyn.cols(), nx);
-    status |= check_dimension("Input matrix (B)", "rows",  Bdyn.rows(), nx);
-    status |= check_dimension("Input matrix (B)", "columns",  Bdyn.cols(), nu);
-    status |= check_dimension("Affine vector (f)", "rows", fdyn.rows(), nx);
-    status |= check_dimension("Affine vector (f)", "columns", fdyn.cols(), 1);
-    status |= check_dimension("State stage cost (Q)", "rows",  Q.rows(), nx);
-    status |= check_dimension("State stage cost (Q)", "columns",  Q.cols(), nx);
-    status |= check_dimension("State input cost (R)", "rows",  R.rows(), nu);
-    status |= check_dimension("State input cost (R)", "columns",  R.cols(), nu);
-    if (status) {
-        return status;
-    }
+    work->rejected_inputs = 0;
     
     work->x = tinyMatrix::Zero(nx, N);
     work->u = tinyMatrix::Zero(nu, N-1);
@@ -123,44 +104,40 @@ int tiny_setup(TinySolver** solverp,
     work->iter = 0;
 
     // Initialize cache
-    status = tiny_precompute_and_set_cache(cache, Adyn, Bdyn, fdyn, work->Q.asDiagonal(), work->R.asDiagonal(), nx, nu, rho, verbose);
-    if (status) {
-        return status;
-    }
+    int status = tiny_precompute_and_set_cache(cache, Adyn, Bdyn, fdyn, work->Q.asDiagonal(), work->R.asDiagonal(), nx, nu, rho, verbose);
+    if (status) return status;
 
     // Initialize sensitivity matrices for adaptive rho
     if (solver->settings->adaptive_rho) {
-        tiny_initialize_sensitivity_matrices(solver);
+        tiny_initialize_sensitivity_matrices(solver.get());
     }
-
+    *solverp = solver.release();
     return 0;
+}
+
+enum InputField { Initial = 1, StateRef = 2, InputRef = 4, Bounds = 8 };
+
+static int reject(TinySolver *s, InputField field) {
+    s->work->rejected_inputs |= field;
+    s->work->iter = 0;
+    return invalidate_solution(s, TINY_INVALID);
 }
 
 int tiny_set_bound_constraints(TinySolver* solver,
                     tinyMatrix x_min, tinyMatrix x_max,
                     tinyMatrix u_min, tinyMatrix u_max) {
-    if (!solver) {
-        std::cout << "Error in tiny_set_bound_constraints: solver is nullptr" << std::endl;
-        return 1;
-    }
-
-    // Make sure all bound constraint matrix sizes are self-consistent
-    int status = 0;
-    status |= check_dimension("Lower state bounds (x_min)", "rows", x_min.rows(), solver->work->nx);
-    status |= check_dimension("Lower state bounds (x_min)", "cols", x_min.cols(), solver->work->N);
-    status |= check_dimension("Lower state bounds (x_max)", "rows", x_max.rows(), solver->work->nx);
-    status |= check_dimension("Lower state bounds (x_max)", "cols", x_max.cols(), solver->work->N);
-    status |= check_dimension("Lower input bounds (u_min)", "rows", u_min.rows(), solver->work->nu);
-    status |= check_dimension("Lower input bounds (u_min)", "cols", u_min.cols(), solver->work->N-1);
-    status |= check_dimension("Lower input bounds (u_max)", "rows", u_max.rows(), solver->work->nu);
-    status |= check_dimension("Lower input bounds (u_max)", "cols", u_max.cols(), solver->work->N-1);
+    if (!solver) return TINY_INVALID;
+    auto &w = *solver->work;
+    if (!valid_bounds(x_min, x_max, w.nx, w.N) || !valid_bounds(u_min, u_max, w.nu, w.N-1))
+        return reject(solver, Bounds);
+    w.rejected_inputs &= ~Bounds;
 
     solver->work->x_min = x_min;
     solver->work->x_max = x_max;
     solver->work->u_min = u_min;
     solver->work->u_max = u_max;
 
-    return 0;
+    return invalidate_solution(solver, TINY_OK);
 }
 
 int tiny_set_cone_constraints(TinySolver* solver,
@@ -273,6 +250,7 @@ int tiny_precompute_and_set_cache(TinyCache *cache,
     {
         Kinf = (R1 + Bdyn.transpose() * Ptp1 * Bdyn).inverse() * Bdyn.transpose() * Ptp1 * Adyn;
         Pinf = Q1 + Adyn.transpose() * Ptp1 * (Adyn - Bdyn * Kinf);
+        if (!Kinf.allFinite() || !Pinf.allFinite()) return TINY_NUMERIC;
         // if Kinf converges, break
         if ((Kinf - Ktp1).cwiseAbs().maxCoeff() < 1e-5)
         {
@@ -292,6 +270,8 @@ int tiny_precompute_and_set_cache(TinyCache *cache,
     // Precomputation for affine term
     tinyVector APf = AmBKt*Pinf*fdyn;
     tinyVector BPf = Bdyn.transpose()*Pinf*fdyn;
+    if (!Quu_inv.allFinite() || !AmBKt.allFinite() || !APf.allFinite() || !BPf.allFinite())
+        return TINY_NUMERIC;
 
     if (verbose) {
         std::cout << "Kinf = " << Kinf.format(TinyApiFmt) << std::endl;
@@ -327,10 +307,8 @@ int tiny_update_settings(TinySettings* settings, tinytype abs_pri_tol, tinytype 
                     int en_state_bound, int en_input_bound,
                     int en_state_soc, int en_input_soc,
                     int en_state_linear, int en_input_linear) {
-    if (!settings) {
-        std::cout << "Error in tiny_update_settings: settings is nullptr" << std::endl;
-        return 1;
-    }
+    if (!settings || !valid_budget(abs_pri_tol, abs_dua_tol, max_iter, check_termination))
+        return TINY_INVALID;
     settings->abs_pri_tol = abs_pri_tol;
     settings->abs_dua_tol = abs_dua_tol;
     settings->max_iter = max_iter;
@@ -373,39 +351,27 @@ int tiny_set_default_settings(TinySettings* settings) {
 }
 
 int tiny_set_x0(TinySolver* solver, tinyVector x0) {
-    if (!solver) {
-        std::cout << "Error in tiny_set_x0: solver is nullptr" << std::endl;
-        return 1;
-    }
-    if (x0.rows() != solver->work->nx) {
-        perror("Error in tiny_set_x0: x0 is not the correct length");
-    }
+    if (!solver) return TINY_INVALID;
+    if (x0.rows() != solver->work->nx || !x0.allFinite()) return reject(solver, Initial);
+    solver->work->rejected_inputs &= ~Initial;
     solver->work->x.col(0) = x0;
-    return 0;
+    return invalidate_solution(solver, TINY_OK);
 }
 
 int tiny_set_x_ref(TinySolver* solver, tinyMatrix x_ref) {
-    if (!solver) {
-        std::cout << "Error in tiny_set_x_ref: solver is nullptr" << std::endl;
-        return 1;
-    }
-    int status = 0;
-    status |= check_dimension("State reference trajectory (x_ref)", "rows", x_ref.rows(), solver->work->nx);
-    status |= check_dimension("State reference trajectory (x_ref)", "columns", x_ref.cols(), solver->work->N);
+    if (!solver) return TINY_INVALID;
+    if (!valid_matrix(x_ref, solver->work->nx, solver->work->N)) return reject(solver, StateRef);
+    solver->work->rejected_inputs &= ~StateRef;
     solver->work->Xref = x_ref;
-    return 0;
+    return invalidate_solution(solver, TINY_OK);
 }
 
 int tiny_set_u_ref(TinySolver* solver, tinyMatrix u_ref) {
-    if (!solver) {
-        std::cout << "Error in tiny_set_u_ref: solver is nullptr" << std::endl;
-        return 1;
-    }
-    int status = 0;
-    status |= check_dimension("Control/input reference trajectory (u_ref)", "rows", u_ref.rows(), solver->work->nu);
-    status |= check_dimension("Control/input reference trajectory (u_ref)", "columns",u_ref.cols(), solver->work->N-1);
+    if (!solver) return TINY_INVALID;
+    if (!valid_matrix(u_ref, solver->work->nu, solver->work->N-1)) return reject(solver, InputRef);
+    solver->work->rejected_inputs &= ~InputRef;
     solver->work->Uref = u_ref;
-    return 0;
+    return invalidate_solution(solver, TINY_OK);
 }
 
 void tiny_initialize_sensitivity_matrices(TinySolver *solver) {

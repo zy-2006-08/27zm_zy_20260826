@@ -20,6 +20,7 @@
 | [Detection2027.yaml](configs/Detection2027.yaml) | `detect_test -y` 手动指定的 2027 类别对照测试。 |
 
 - `AutoAim.yaml` 是旧板调车配置，不是比赛配置。规划器只有一条计算路径，仍能产生开火请求；调试时必须物理断能。旧版配置不能和新版程序混用。
+- YOLOv8 只用网络角点，缩放宽高取最近整数（1440×1080 → 416×312，再补黑至 416×416）。旧配置的 `use_traditional: true` 会报错。传统识别仍用 `DetectionTest.yaml`；`detect_test -y -m=yolov5` 沿用旧测试的灯条精修，其他旧模型仍需各自的配置，不能只修改 `AutoAim.yaml` 的模型名。
 - 海康使用 `AutoAim.yaml` 时，每次打开和重连都请求 `camera_fps: 120`。没有该键则保留设备当前帧率，大恒忽略此键。设置失败会告警并继续取图；`ResultingFrameRate` 是设备估算值，不是算法实际 FPS。不写相机永久用户集。
 - Jetson 编译支持 TensorRT 不代表实际启用。默认 `auto` 需要该机适用的 `assets/yolov8_fp16.engine`，缺文件会回退到 OpenVINO。引擎不进 Git，换设备后重新验证；以启动日志 `TensorRT (GPU)` 为准。
 - `configs/Detection2027.yaml`：只做新规则的**类别对照**。先停掉其它占用相机的程序，再从仓库根目录执行 `cd build && ./detect_test -y ../configs/Detection2027.yaml`。不用接电控，终端每 50 帧打印累计命中和当前类别，Ctrl+C 退出。实机主程序会在开串口前拒绝此配置。
@@ -82,7 +83,7 @@ V2 在 CRC 前增加电控读取陀螺仪的时间 `pose_time_us`（32 位微秒
 | 怎样算两轴指令 | [GimbalMpc.cpp](vision/planning/GimbalMpc.cpp)，两轴分别求解，水平速度前馈单独限幅，位置不再叠加斜坡。前哨站未就绪时由 `plan()` 选择备用角度 |
 | 哪些条件允许或阻止开火请求 | [FireDecision.cpp](vision/planning/FireDecision.cpp)，各转速共用确认流程，`plan()` 另做换轨保护 |
 
-模型实现都在 [vision/detection/models/](vision/detection/models/)。`AutoAim.yaml` 当前选择 `yolov8`，看 `YoloV8.cpp`；配置名 `yolo7` 对应 `YoloV8Variant.cpp`，它是调整角点排序的 v8 变体，不是 YOLOv7。
+模型实现见 [vision/detection/models/](vision/detection/models/)。`AutoAim.yaml` 选择 `yolov8`。OpenVINO 和 TensorRT 只负责检测网络，数字分类统一由 OpenCV DNN 运行 `classify_model`。`yolo7` / `yolov7` 是沿用 v8 权重的旧对照，保留极角排序、截断缩放和 0.7 分数门槛，不是 YOLOv7 网络。`yolo11` 不加载数字分类器。只有 `yolov5` 和独立传统检测需要灯条参数。
 
 范围界定，看清楚可以省很多时间：
 

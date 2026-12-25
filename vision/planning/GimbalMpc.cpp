@@ -1,5 +1,6 @@
 #include "AimPlanner.hpp"
 
+#include "tinympc/box.hpp"
 #include "tools/math_tools.hpp"
 
 namespace auto_aim
@@ -31,22 +32,23 @@ namespace auto_aim
     return traj;
   }
 
-  Planner::Motion Planner::solve_mpc(const Trajectory & traj, double yaw0)
+  std::optional<Planner::Motion> Planner::solve_mpc(const Trajectory & traj, double yaw0)
   {
+    if (!traj.allFinite() || !std::isfinite(yaw0)) return std::nullopt;
     auto solve_axis = [&](TinySolver * solver, int row) {
-      tiny_set_x0(solver, traj.block<2, 1>(row, 0));
-      solver->work->Xref = traj.block(row, 0, 2, HORIZON);
-      tiny_solve(solver);
+      double kkt;
+      return tiny_set_x0(solver, traj.block<2, 1>(row, 0)) == TINY_OK &&
+             tiny_set_x_ref(solver, traj.middleRows<2>(row)) == TINY_OK &&
+             tiny_solve_box(solver, kkt) == TINY_OK && solver->solution->solved;
     };
-    solve_axis(yaw_solver_, 0);
-    solve_axis(pitch_solver_, 2);
+    if (!solve_axis(yaw_solver_.get(), 0) || !solve_axis(pitch_solver_.get(), 2)) return std::nullopt;
 
-    const auto & yaw = *yaw_solver_->work;
-    const auto & pitch = *pitch_solver_->work;
+    const auto & yaw = *yaw_solver_->solution;
+    const auto & pitch = *pitch_solver_->solution;
     float yaw_velocity = yaw.x(1, HALF_HORIZON);
     if (vehicle_.yaw_vel_limit > 0 && std::abs(yaw_velocity) > vehicle_.yaw_vel_limit)
       yaw_velocity = std::copysign(vehicle_.yaw_vel_limit, yaw_velocity);
-    return {{float(tools::limit_rad(yaw.x(0, HALF_HORIZON) + yaw0)),
+    return Motion{{float(tools::limit_rad(yaw.x(0, HALF_HORIZON) + yaw0)),
              yaw_velocity, float(yaw.u(0, HALF_HORIZON))},
             {float(pitch.x(0, HALF_HORIZON)), float(pitch.x(1, HALF_HORIZON)), float(pitch.u(0, HALF_HORIZON))}};
   }

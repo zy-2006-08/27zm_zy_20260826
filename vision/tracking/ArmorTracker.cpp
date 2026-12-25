@@ -204,30 +204,29 @@ namespace auto_aim
     target_.noise = noise_;
     return true;
   }
-  // 更新已有目标（跟踪中每帧调用）。这就是卡尔曼滤波"预测-更新"的完整一轮：
-  //   1. predict(t) 先按运动模型把状态推进到当前时刻（无论这帧有没有看到板，都要推）；
-  //   2. 在本帧识别结果里找一块"与正在跟的目标同兵种、同板型"的板，找到就 update 喂进 EKF。
-  //
-  // 匹配只看 name + type，不看位置——位置的合理性交由 Target::update 内部的马氏距离卡方门限
-  // 把关（见 TargetMotion.cpp），是双层筛选。
-  // 因为 armors 已按"离图像中心近"排序，所以第一个匹配上的就是视野最正、畸变最小的那块，
-  // 拿到即 break。返回 false（没找到）会让状态机走向 temp_lost。
+  // 每帧只预测一次。主观测仍按图像中心排序；多于两块同类板时不猜配对。
   bool Tracker::update_target(std::list<Armor> & armors, std::chrono::steady_clock::time_point t)
   {
     target_.predict(t);
 
+    Armor *primary = nullptr, *extra = nullptr;
     for (auto & armor : armors)
     {
-      if (armor.name == target_.name && armor.type == target_.armor_type)
+      if (armor.name != target_.name || armor.type != target_.armor_type) continue;
+      if (!primary) primary = &armor;
+      else if (!extra) extra = &armor;
+      else
       {
-        solver_->solve(armor);
-        if (!armor.pose_valid) return false;
-        target_.update(armor);
-        return true;
+        extra = nullptr;
+        break;
       }
     }
-
-    return false;
+    if (!primary) return false;
+    solver_->solve(*primary);
+    if (!primary->pose_valid) return false;
+    if (extra && target_.armor_count() == 4) solver_->solve(*extra);
+    target_.update(*primary, extra);
+    return true;
   }
 
 }  // namespace auto_aim

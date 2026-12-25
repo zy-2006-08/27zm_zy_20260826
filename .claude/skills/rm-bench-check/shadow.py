@@ -34,7 +34,6 @@ def bundle(out, sn, port):
         ('const bool clock_debug = cfg["clock_sync_debug"].as<bool>(false);', 'const bool clock_debug = false;'),
         ('if (!quit) gimbal.probe_clock();', 'std::abort();'),
         ('yolo(config_path, yolo_debug)', 'yolo(config_path, false)'),
-        ('detector(config_path, true)', 'detector(config_path, false)'),
         ('while (!exiter.exit())', '''const auto until = frame_timing::Clock::now() + 30s;
   int aligned_count = 0, missed = 0, seen = 0, locked = 0;
   while (!exiter.exit() && frame_timing::Clock::now() < until)'''),
@@ -47,7 +46,7 @@ def bundle(out, sn, port):
         ('if (plan_thread.joinable()) plan_thread.join();', '''if (plan_thread.joinable()) plan_thread.join();
   if (frame_timing::Clock::now() < until) return 2;
   std::printf("\\nRM_SHADOW aligned=%d missed=%d seen=%d locked=%d\\n", aligned_count, missed, seen, locked);'''),
-    ], ['cv::imshow(', 'cv::waitKey(', 'gimbal.probe_clock('])
+    ], ['cv::imshow(', 'cv::waitKey(', 'gimbal.probe_clock(', 'auto_aim::Detector '])
     change('hardware/gimbal/gimbal.cpp', [
         ('#include <chrono>', '#include <chrono>\n#include <cstdio>\n#include <cstdlib>'),
         ('return serial_.write(reinterpret_cast<const uint8_t *>(&sb_tx_data_), sizeof(sb_tx_data_));',

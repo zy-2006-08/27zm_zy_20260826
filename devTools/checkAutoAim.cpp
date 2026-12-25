@@ -43,12 +43,17 @@ namespace
     {"classify_model", Text, "路径", "识别"}, {"device", Text, "设备", "车端"},
     {"min_confidence", Number, "置信度", "识别"}, {"use_traditional", Boolean, "开关", "识别", "false"},
     {"use_roi", Boolean, "开关", "识别"}, {"roi", Roi, "像素", "识别"},
+    {"min_detect_count", Integer, "帧", "跟踪/确认"},
+    {"max_temp_lost_count", Integer, "帧", "跟踪/丢失"}, {"outpost_max_temp_lost_count", Integer, "帧", "跟踪/丢失"},
+  };
+
+  // 只有 yolov5 会构造传统检测器。
+  const Field traditional[] = {
     {"threshold", Number, "灰度", "识别"}, {"max_angle_error", Number, "°", "识别"},
     {"min_lightbar_ratio", Number, "比值", "识别"}, {"max_lightbar_ratio", Number, "比值", "识别"},
     {"min_lightbar_length", Number, "像素", "识别"}, {"min_armor_ratio", Number, "比值", "识别"},
     {"max_armor_ratio", Number, "比值", "识别"}, {"max_side_ratio", Number, "比值", "识别"},
-    {"max_rectangular_error", Number, "°", "识别"}, {"min_detect_count", Integer, "帧", "跟踪/确认"},
-    {"max_temp_lost_count", Integer, "帧", "跟踪/丢失"}, {"outpost_max_temp_lost_count", Integer, "帧", "跟踪/丢失"},
+    {"max_rectangular_error", Number, "°", "识别"},
   };
 
   // vision/planning/{PlannerConfig.cpp,AimPlanner.hpp,GimbalMpc.cpp}；类别见 doc/规划器换车核对表.md。
@@ -105,7 +110,9 @@ namespace
   void value(const YAML::Node & n, const Field & f, Report & r, bool use_roi)
   {
     auto number = [&](const YAML::Node & v) {
-      if (!std::isfinite(v.as<double>())) r.error(f.key + " 含非有限数");
+      const double x = v.as<double>();
+      if (!std::isfinite(x)) r.error(f.key + " 含非有限数");
+      else if ((f.key == "mpc_Q" || f.key == "mpc_R") && x < 0) r.error(f.key + " 权重不能为负");
     };
     if (f.type == Roi)
     {
@@ -154,7 +161,7 @@ namespace
     const bool mapped = source == "mapped", v8 = model == "yolov8";
     const bool use_roi = cfg["use_roi"].as<bool>(false);
     int supplied = 0, required = 0;
-    auto section = [&](const auto & fields, bool baseline, bool planning) {
+    auto section = [&](const auto & fields, bool baseline, bool planning, bool inactive) {
       for (const Field & f : fields)
       {
         const auto & k = f.key;
@@ -165,7 +172,7 @@ namespace
           (k == "yolo11_model_path" && model != "yolo11") || (k == "yolov5_model_path" && model != "yolov5") ||
           (k == "yolov8_model_path" && (model == "yolo11" || model == "yolov5")) ||
           ((k == "yolov8_backend" || k == "yolov8_engine_path") && !v8) ||
-          (k == "use_traditional" && !v8 && model != "yolov5");
+          (k == "classify_model" && model == "yolo11") || (k == "use_traditional" && model != "yolov5") || inactive;
         bool conditional = k == "gamma" && camera == "auto";
         bool must = f.fallback.empty() || (k == "use_traditional" && model == "yolov5");
         if (planning) { supplied += n.IsDefined(); required += must; }
@@ -194,11 +201,12 @@ namespace
       }
     };
     out << "键 | 类型/单位 | 属性 | 读取规则 | 输入（未使用分支仍核类型）\n";
-    section(general, true, false);
+    section(general, true, false, false);
+    section(traditional, false, false, model != "yolov5");
     out << "规划：车=换车复核，策=策略；属性按基线，不代表实测。\n";
-    section(planner, true, true);
-    section(optional, false, true);
-    section(extra, false, false);
+    section(planner, true, true, false);
+    section(optional, false, true, false);
+    section(extra, false, false, false);
     auto reject_retired = [&](const auto & retired) {
       for (const auto * key : retired)
       {
@@ -236,10 +244,13 @@ namespace
     const string color = text("enemy_color");
     if (color != "auto" && color != "blue" && color != "red") r.error("enemy_color 应为 auto/blue/red，其他值会落到 blue");
     if (!v8 && model != "yolo11" && model != "yolov5" && model != "yolo7" && model != "yolov7") r.error("yolo_name 未知模型");
+    if (v8 && cfg["use_traditional"].as<bool>(false))
+      r.error("use_traditional=true：仅 yolov5 支持，yolov8 请删除该旧键");
     if (v8 && text("yolov8_backend", "auto") != "auto" && text("yolov8_backend") != "openvino" && text("yolov8_backend") != "tensorrt")
       r.warn("yolov8_backend 未知，将走 OpenVINO 分支");
-    for (string k : {"lightbar_ratio", "armor_ratio"})
-      if (num("min_" + k) >= num("max_" + k)) r.error(k + " 严格筛选区间为空");
+    if (model == "yolov5")
+      for (string k : {"lightbar_ratio", "armor_ratio"})
+        if (num("min_" + k) >= num("max_" + k)) r.error(k + " 严格筛选区间为空");
     for (string k : {"max_yaw_acc", "max_pitch_acc"})
       if (num(k) < 0) r.error(k + " 为负会使规划下界高于上界");
     if (num("fire_trans_hold_scale", 1.25) < 1) r.warn("fire_trans_hold_scale 将提升至 1");
@@ -270,12 +281,14 @@ namespace
         if (f.key == "gimbal_r3") v = "3";
         if (f.key == "enemy_color") v = "auto";
         if (f.key == "yolo_name") v = "yolov8";
-        if (f.key == "max_lightbar_ratio" || f.key == "max_armor_ratio") v = "2";
         base += f.key + ": " + v + "\n";
       }
     };
     append(general);
     append(planner);
+    const string traditional_sample = "threshold: 1\nmax_angle_error: 1\nmin_lightbar_ratio: 1\n"
+      "max_lightbar_ratio: 2\nmin_lightbar_length: 1\nmin_armor_ratio: 1\nmax_armor_ratio: 2\n"
+      "max_side_ratio: 1\nmax_rectangular_error: 1\n";
     int failures = 0;
     auto test = [&](string old, string replacement, string expected, bool reject = true) {
       string input = base;
@@ -287,6 +300,15 @@ namespace
       if (!ok) ++failures;
     };
     test("", "", "规划已写=9/24，必填=9，未写=15", false);
+    test("", "threshold: 1\n", "threshold | 数 灰度 | 识别 | 本分支未使用", false);
+    test("", "use_traditional: true\n", "use_traditional=true：仅 yolov5 支持");
+    test("", "use_traditional: false\n", "use_traditional | 布尔 开关 | 识别 | 本分支未使用", false);
+    test("yolo_name: yolov8", "yolo_name: yolov5\nyolov5_model_path: test", "缺少必填项 use_traditional");
+    test("yolo_name: yolov8", "yolo_name: yolov5\nyolov5_model_path: test", "缺少必填项 threshold");
+    test("yolo_name: yolov8", "yolo_name: yolov5\nyolov5_model_path: test\nuse_traditional: false\n" + traditional_sample, "规划已写=9/24", false);
+    test("yolo_name: yolov8", "yolo_name: yolo11\nyolo11_model_path: test", "classify_model | 字符串 路径 | 识别 | 本分支未使用", false);
+    for (const auto model : {"yolo7", "yolov7"})
+      test("yolo_name: yolov8", string("yolo_name: ") + model, "规划已写=9/24", false);
     test("", "fire_brake_decell: 3\n", "警告：fire_brake_decell 未知键", false);
     test("", "leaving_angle: 20\n", "警告：leaving_angle 未知键", false);
     for (string key : auto_aim::retired_planner_keys) test("", key + ": 0\n", key + " 已退役");
@@ -299,6 +321,7 @@ namespace
     test("yaw_offset: 1", "", "缺少必填项 yaw_offset");
     test("mpc_Q: [1,0]", "mpc_Q: [1]", "mpc_Q 形状");
     test("mpc_R: [1]", "mpc_R: [.inf]", "mpc_R 含非有限数");
+    test("mpc_Q: [1,0]", "mpc_Q: [-1,0]", "mpc_Q 权重不能为负");
     test("", "yaw_feedforward_limit_deg_s: -1\n", "yaw_feedforward_limit_deg_s 不能为负");
     test("", "fire_confirm_time: .nan\n", "fire_confirm_time 含非有限数");
     test("gimbal_y1: 1", "gimbal_y1: 0", "gimbal_y1 轴索引");

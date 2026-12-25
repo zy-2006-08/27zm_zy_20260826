@@ -40,7 +40,7 @@ namespace tools
 
   Eigen::VectorXd ExtendedKalmanFilter::update(
     const Eigen::VectorXd & z, const Eigen::MatrixXd & H, const Eigen::MatrixXd & R, std::function<Eigen::VectorXd(const Eigen::VectorXd &)> h,
-    std::function<Eigen::VectorXd(const Eigen::VectorXd &, const Eigen::VectorXd &)> z_subtract)
+    std::function<Eigen::VectorXd(const Eigen::VectorXd &, const Eigen::VectorXd &)> z_subtract, bool same_frame)
   {
     Eigen::VectorXd x_prior = x;
     Eigen::MatrixXd K = P * H.transpose() * (H * P * H.transpose() + R).inverse();
@@ -88,7 +88,9 @@ namespace tools
     total_count_++;
     last_nis = nis;
 
-    recent_nis_failures.push_back(nis > nis_threshold ? 1 : 0);
+    // 同帧任一观测异常记一次，不能让双观测缩短保护窗口。
+    if (same_frame && !recent_nis_failures.empty()) recent_nis_failures.back() |= nis > nis_threshold;
+    else recent_nis_failures.push_back(nis > nis_threshold ? 1 : 0);
 
     if (recent_nis_failures.size() > window_size)
     {

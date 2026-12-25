@@ -31,10 +31,10 @@ int main()
   first.exposure_us = 3500;
   first.tick_hz = 1000000000;
   first.latch_available = true;
-  camera.push(7, first);
-  camera.push(8, {});  // 队列已满，新帧不能覆盖上一帧的时间信息
+  camera.push(7, {});
+  camera.push(8, first);  // 满队列必须整帧替换，不能混用旧帧的时间信息
   camera.read(image, legacy, &frame);
-  assert(image.at<uchar>(0, 0) == 7 && frame.frame_id == 7 && frame.session == 1);
+  assert(image.at<uchar>(0, 0) == 8 && frame.frame_id == 8 && frame.session == 1);
   assert(frame.device_ticks == first.device_ticks && legacy == first.received_at + 2ms);
   assert(frame.exposure_us == 3500 && frame.tick_hz == 1000000000 && frame.latch_available);
 

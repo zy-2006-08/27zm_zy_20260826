@@ -55,7 +55,7 @@ namespace io
       std::chrono::steady_clock::time_point timestamp;  // 保留原控制、标定使用的打点位置
       CameraTiming timing;
     };
-    tools::ThreadSafeQueue<CameraData> queue_{1};
+    tools::ThreadSafeQueue<CameraData, true> queue_{1};  // 只保留最新帧，图像和时间信息一起替换
     uint64_t session_ = 0;
   };
 

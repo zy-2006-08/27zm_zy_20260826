@@ -104,6 +104,7 @@ namespace auto_aim
       state_ = "lost";
       return {};
     }
+    target_.tentative = state_ == "detecting";
     return {target_};
   }
 

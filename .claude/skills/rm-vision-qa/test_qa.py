@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,7 +18,8 @@ class TestQA(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.out = Path(tmp.name)
-        self.session = dict(host='dummy', work='/tmp/rm-qa.1234567890', grid=[11, 8, 30], port=None)
+        self.session = dict(host='dummy', work='/tmp/rm-qa.1234567890', grid=[11, 8, 30], port=None,
+                            backend='TensorRT (GPU)')
         qa.save(self.out / 'session.json', self.session)
         self.ids = []
 
@@ -35,6 +37,23 @@ class TestQA(unittest.TestCase):
         path.write_text(text)
         qa.save(run / 'result.json', dict(sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
         return path
+
+    def test_capture_kernel_thread_only(self):
+        script = Path(qa.__file__).with_name('qa.sh').read_text()
+        guard = script[script.index('if matches=$(pgrep'):script.index('if [[ $1 == vision ]]')]
+        guard = guard.replace('/proc/$pid/stat', '$pid.stat')
+        def check(matches, status=0):
+            stub = f'pgrep() {{ echo "{matches}"; return {status}; }}\n'
+            return subprocess.run(['bash', '-euc', stub + guard], cwd=self.out, capture_output=True).returncode
+
+        (self.out / '1.stat').write_text('1 (capture) S 2 0 0 0 -1 2097152 0\n')
+        self.assertEqual(check('1'), 0)
+        self.assertEqual(check('', 1), 0)
+        self.assertEqual(check('', 2), 3)
+        self.assertEqual(check('1 2'), 3)  # 进程信息不可读
+        for name, parent, flags in [('capture', 2, 0), ('capture', 3, 2097152), ('rm_board', 2, 2097152)]:
+            (self.out / '2.stat').write_text(f'2 ({name}) S {parent} 0 0 0 -1 {flags} 0\n')
+            self.assertEqual(check('1 2'), 3)
 
     def test_held_out(self):
         for xyz in [(1.5,0,0),(2,.2,0),(2,-.2,0),(2,0,.15),(2,0,-.15)]:
@@ -62,6 +81,34 @@ class TestQA(unittest.TestCase):
             self.add((2+i*.25, i*.1, i*.1))
         self.assertEqual(handeye.review(self.out, self.ids)['status'], 'INCOMPLETE')
 
+    def test_round_color_isolated(self):
+        script = Path(qa.__file__).with_name('qa.sh').read_text()
+        block = script[script.index('  [[ $4 == red'):script.index('  mv shadow.bin')]
+        (self.out / 'configs').mkdir()
+        base = self.out / 'configs/AutoAim.yaml'
+        original = 'enemy_color: "auto"  # 来自串口\ntime_source: "receipt"\n'
+        base.write_text(original)
+        build = self.out / 'build'
+        build.mkdir()
+        stub = build / 'rm_shadow'
+        stub.write_text('#!/bin/bash\ngrep -Fx "enemy_color: $RM_COLOR" "$1"\n')
+        stub.chmod(0o700)
+        for color in ('red', 'blue', 'auto'):
+            (build / color).mkdir()
+            ret = subprocess.run(['bash', '-euc', block, 'qa.sh', 'vision', color, 'sentry', color],
+                                 cwd=build, capture_output=True)
+            self.assertEqual(ret.returncode == 0, color != 'auto', ret.stderr)
+        self.assertEqual(base.read_text(), original)
+
+    def test_reject_cpu_fallback_and_missing_color(self):
+        for i, backend in enumerate(('OpenVINO (CPU)', 'TensorRT (GPU)')):
+            run = self.out / str(i)
+            run.mkdir()
+            text = f'[YOLO] yolov8 推理后端: {backend}\nRM_SHADOW aligned=1 missed=0 seen=1 locked=0\nQA_DONE\n'
+            with patch.object(qa, 'ssh', return_value=text), self.assertRaisesRegex(ValueError, ('后端', '敌色')[i]):
+                qa.collect(self.session, run, dict(case='static', name='sentry', color='red'))
+            self.assertFalse((run / 'done').exists())
+
     def test_empty_other_id_lock(self):
         data = (qa.score.HEADER + '\n' + ''.join(
             f'{i*10000},1,{i},1,8000,6000,0,0,0,,,,\n' for i in range(3001))).encode()
@@ -72,7 +119,8 @@ class TestQA(unittest.TestCase):
             if binary:
                 log.write_bytes(data)
                 return
-            text = ('RM_SHADOW aligned=3001 missed=0 seen=1 locked=1\n'
+            text = ('[YOLO] yolov8 推理后端: TensorRT (GPU)\nQA_COLOR checked=3001 mismatch=20\n'
+                    'RM_SHADOW aligned=3001 missed=0 seen=1 locked=1\n'
                     f'{hashlib.sha256(data).hexdigest()}  {run.name}/data.csv\nQA_DONE\n')
             log.write_text(text)
             return text
@@ -81,6 +129,9 @@ class TestQA(unittest.TestCase):
             self.assertFalse(qa.analyze(dict(self.session, fps=60), run, p))
             result = json.loads((run / 'result.json').read_text())
             self.assertEqual(result['metrics']['all_locked_frames'], 1)
+            self.assertEqual(result['fixed_color'], 'red')
+            self.assertEqual(result['color_mismatch_frames'], 20)
+            self.assertTrue(any('电控敌色' in failure for failure in result['failures']))
 
     def test_invalid(self):
         path = self.add((2,0,0))

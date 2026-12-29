@@ -9,7 +9,7 @@ description: Mac 通过有线 SSH 为无屏 Linux、海康或大恒、STM32 V2 �
 
 ## 1. 先确认边界
 
-1. 在 Mac 找到视觉仓库（本机原路径 `/Users/zy/RM27_zimiao/27zm_zy_20260831`），读 `AGENTS.md` 和 `.claude/skills/rm-vision-onboarding/SKILL.md`。`git status -sb`、`git log -1 --oneline` 确认分支与改动；基线 `feat/gimbal-time-sync`、视觉 `d189c19`、电控 `4e85868` 或兼容更新。不要切分支、覆盖脏文件或假设板上已烧录这个版本。脚本和本文件必须在同一目录；只有文字没有附件时请用户给完整 Skill 文件夹或打开原仓库。
+1. 在 Mac 找到视觉仓库（本机原路径 `/Users/zy/RM27_zimiao/27zm_zy_20260831`），读 `AGENTS.md` 和 `.claude/skills/rm-vision-onboarding/SKILL.md`。`git status -sb`、`git log -1 --oneline` 确认分支与改动；视觉分支和电控分支分别按相邻 `rm-bench-check/SKILL.md` 核对。不要切分支、覆盖脏文件或假设板上已烧录这个版本。脚本和本文件必须在同一目录；只有文字没有附件时请用户给完整 Skill 文件夹或打开原仓库。
 2. 只使用用户指定的、已能登录的 SSH 主机别名（本台为 `jet2`，先核实）。不寻找其它主机，不改网络、SSH 配置或主机校验，不索要密码和密钥。无终端权限或主机未确认时，先问用户。不要连接其他机器。没有网线或 SSH 尚未配好时停止在 Mac 自测，说明需要小电脑已有网络配置、SSH 服务及已验证的登录方式。
 3. **不启动** `rb_auto_aim_debug`、快捷键、自启动服务、显示窗口或任何控制程序。禁止下发控制、开火、激光指令，禁止烧录、使电机动作、绕过看门狗、改标定或 3 ms 时间补偿。不得 `sudo`、杀占用程序、改权限/驱动、替换小电脑现有工程、推送或安装依赖。遇到这些需求先停，报告原因，交给用户单独处理。不要用假 SDK、假数据或放宽阈值换取真机通过。
 

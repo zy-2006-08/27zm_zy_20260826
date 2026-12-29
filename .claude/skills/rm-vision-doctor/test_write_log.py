@@ -78,6 +78,13 @@ class WriteLogTest(unittest.TestCase):
         self.assertIn('SHOT 计数字段增加记录 1 条', text)
         self.assertIn('非实际发数', text)
 
+    def test_probe_frame_tags(self):
+        probe = 'PROBE gp=1 vyaw=-2.5 v=1.3'
+        text = self.render_messages(self.new, self.pose + ' frame=8',
+                                    'CMDPROBE cmd_p=0 cmd_y=0 frame=7 cmd_seq=12',
+                                    probe + ' frame=8 aim_frame=7 cmd_seq=12 same_frame=0')
+        self.assertRegex(text, r'00:00:00 +- +85% +70% +60% +- +0 +3\.1 +2\.5 +1\.3 ')
+
     def test_no_shot_feedback(self):
         text = self.render_messages('FIREPROBE CMD face=1 pface=2 id=0 bullets=0')
         self.assertIn('SHOT 计数字段增加记录 0 条', text)

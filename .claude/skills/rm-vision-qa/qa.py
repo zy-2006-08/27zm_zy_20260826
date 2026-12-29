@@ -68,6 +68,8 @@ def prepare(a):
         raise ValueError('请在视觉仓库根目录执行，提供相机完整 SN')
     if a.port and not re.fullmatch(r'/dev/(tty(ACM|USB)\d+|serial/by-id/[A-Za-z0-9_+.:-]+)', a.port):
         raise ValueError('串口路径无效')
+    if a.trt_project and (not Path(a.trt_project).is_absolute() or '..' in Path(a.trt_project).parts):
+        raise ValueError('--trt-project 必须是 Jetson 上的工程绝对路径')
     cols, rows, mm = a.grid
     if not (cols.is_integer() and rows.is_integer() and 3 <= cols <= 256 and 3 <= rows <= 256
             and 0 < mm < 1000 and 0 < a.fps < 10000):
@@ -78,11 +80,13 @@ def prepare(a):
     work = ssh(a.host, 'umask 077; test "$(uname -s)" = Linux && mktemp -d /tmp/rm-qa.XXXXXXXXXX',
                out / 'create.log', 20).strip()
     with archive.open('rb') as data:
-        log = ssh(a.host, remote(work) + 'tar xzf - && tar xzf snapshot.tar.gz && timeout -k 5s 1200s bash qa.sh build',
+        log = ssh(a.host, remote(work) + 'tar xzf - && tar xzf snapshot.tar.gz && timeout -k 5s 1200s bash qa.sh build '
+                  + shlex.quote(a.trt_project),
                   out / 'build.log', 1260, data)
     if not log.rstrip().endswith('QA_BUILT'):
         raise ValueError('未通过编译和棋盘自检')
     save(out / 'session.json', dict(host=a.host, work=work, sn=a.sn, port=a.port,
+         backend='TensorRT (GPU)' if a.trt_project else 'OpenVINO (CPU)',
          grid=[int(cols), int(rows), mm], fps=a.fps, sha256=hashlib.sha256(archive.read_bytes()).hexdigest()))
     print('准备完成，未打开设备。')
 
@@ -106,6 +110,8 @@ def plan(a, session, pending):
 
 def collect(s, run, p):
     board = p['case'] == 'board'
+    if not board and not s.get('backend'):
+        raise ValueError('旧会话未核对推理后端，请重新 prepare')
     args = ['board', run.name, *map(str, s['grid'])] if board else ['vision', run.name, p['name'], p['color']]
     (run / 'started').touch(exist_ok=False)
     limit = 30 if board else 60
@@ -115,9 +121,14 @@ def collect(s, run, p):
             '[error]', '[critical]', 'Reconnecting serial', 'Reset usb', 'Failed to read serial')):
         raise ValueError('采集异常或设备重连，见 capture.log')
     if not board:
-        summary = re.findall(r'^RM_SHADOW aligned=\d+ missed=\d+ seen=\d+ locked=(\d+)$', text, re.M)
+        if re.findall(r'\[YOLO\] yolov8 推理后端: (TensorRT \(GPU\)|OpenVINO \(CPU\))', text) != [s['backend']]:
+            raise ValueError('推理后端与本轮准备不符，见 capture.log')
+        summary = re.findall(r'^RM_SHADOW aligned=(\d+) missed=\d+ seen=\d+ locked=\d+$', text, re.M)
         if len(summary) != 1:
             raise ValueError('缺少唯一的跟踪汇总，见 capture.log')
+        colors = re.findall(r'^QA_COLOR checked=(\d+) mismatch=(\d+)$', text, re.M)
+        if len(colors) != 1 or colors[0][0] != summary[0] or int(colors[0][1]) > int(summary[0]):
+            raise ValueError('电控敌色统计缺失或不一致，见 capture.log')
     (run / 'done').touch()
 
 
@@ -135,8 +146,15 @@ def analyze(s, run, p):
         result = point(csv, p['xyz'])
     else:
         result = score.analyze(csv, p['case'], p['xyz'], s['fps'])
+        text = (run / 'capture.log').read_text(errors='replace')
+        if s.get('backend'):
+            checked, mismatch = map(int, re.search(r'^QA_COLOR checked=(\d+) mismatch=(\d+)$', text, re.M).groups())
+            result.update(backend=s['backend'], fixed_color=p['color'],
+                          color_checked_frames=checked, color_mismatch_frames=mismatch)
+            if mismatch:
+                result['status'] = 'FAIL'
+                result['failures'].append(f'电控敌色与台架板色不符 {mismatch}/{checked} 帧（含预热），固定颜色观测不能证明自动选色正常')
         if p['case'] == 'empty':
-            text = (run / 'capture.log').read_text(errors='replace')
             locked = int(re.search(r'^RM_SHADOW .* locked=(\d+)$', text, re.M)[1])
             result['metrics']['all_locked_frames'] = locked
             if locked:
@@ -155,6 +173,7 @@ def main():
     prep.add_argument('host')
     prep.add_argument('--sn', required=True)
     prep.add_argument('--port')
+    prep.add_argument('--trt-project', default='', help='Jetson 上含 assets/yolov8_fp16.engine 的只读工程目录')
     prep.add_argument('--grid', nargs=3, type=float, required=True, metavar=('COLS','ROWS','MM'))
     prep.add_argument('--fps', type=float, default=60)
     for cmd in ('plan', 'collect', 'stopped', 'discard', 'handeye'):

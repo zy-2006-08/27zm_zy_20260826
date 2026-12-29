@@ -5,20 +5,20 @@
 
 namespace auto_aim
 {
-  Trajectory Planner::make_trajectory(Target target, double yaw0, double bullet_speed) const
+  Trajectory Planner::make_trajectory(Target target, double yaw0, double bullet_speed, int armor_id) const
   {
     Trajectory traj;
 
     target.predict(-DT * (HALF_HORIZON + 1));
-    auto yaw_pitch_last = aim_point(target, bullet_speed).yaw_pitch;
+    auto yaw_pitch_last = aim_point(target, bullet_speed, armor_id).yaw_pitch;
 
     target.predict(DT);  // [0] = -HALF_HORIZON * DT -> [HHALF_HORIZON] = 0
-    auto yaw_pitch = aim_point(target, bullet_speed).yaw_pitch;
+    auto yaw_pitch = aim_point(target, bullet_speed, armor_id).yaw_pitch;
 
     for (int i = 0; i < HORIZON; i++)
     {
       target.predict(DT);
-      auto yaw_pitch_next = aim_point(target, bullet_speed).yaw_pitch;
+      auto yaw_pitch_next = aim_point(target, bullet_speed, armor_id).yaw_pitch;
 
       auto yaw_vel = tools::limit_rad(yaw_pitch_next(0) - yaw_pitch_last(0)) / (2 * DT);
       auto pitch_vel = (yaw_pitch_next(1) - yaw_pitch_last(1)) / (2 * DT);

@@ -13,7 +13,7 @@ description: 在 Mac 上联调重构后的步兵电控和自瞄。通过 SWD 核
 
 ## 1. 自己先做不碰设备的部分
 
-在 Mac 找到同级的 `27zm_zy_20260831` 和 `twitch_gimbal`（本机父目录 `/Users/zy/RM27_zimiao`）。在视觉根目录读 `AGENTS.md`、`.claude/skills/rm-vision-onboarding/SKILL.md`、相邻 `rm-time-check/SKILL.md` 和电控 README。两个 Skill 目录及脚本必须齐全。只用两个仓库当前 `feat/gimbal-time-sync` 分支，起始参考视觉 `d189c19`、电控 `4e85868`。查双方 HEAD、工作区、未跟踪依赖和差异；不切分支、不覆盖用户文件。不确定版本或来源先问。命令在视觉根目录执行，编译出的程序只在相应 `build/` 下执行。
+在 Mac 找到同级的 `27zm_zy_20260831` 和 `twitch_gimbal`（本机父目录 `/Users/zy/RM27_zimiao`）。在视觉根目录读 `AGENTS.md`、`.claude/skills/rm-vision-onboarding/SKILL.md`、相邻 `rm-time-check/SKILL.md` 和电控 README。两个 Skill 目录及脚本必须齐全。视觉允许 `refactor/vision-simplified`、`refactor/aim-planner` 或旧 `feat/gimbal-time-sync`；电控只允许 `feat/gimbal-time-sync`。分支名不证明版本兼容；查双方 HEAD、工作区、未跟踪依赖和差异；不切分支、不覆盖用户文件。不确定版本或来源先问。命令在视觉根目录执行，编译出的程序只在相应 `build/` 下执行。
 
 ```bash
 S=.claude/skills/rm-bench-check
@@ -47,7 +47,9 @@ bash "$S/readback.sh" "$PROBE" "$SERIAL" --isolated-read-approved
 python3 -B "$S/run.py" "$HOST" --devices --sn "$SN" --port "$PORT" --readback "$DUMP"
 ```
 
-先核对本轮固件镜像范围逐字节匹配。`run.py` 会在 `/tmp/rm-bench.*` 构建原版但不运行，另用新构建目录做隔离版。核对 `shadow.diff` 仅包括指定设备和下列隔离、统计变更；源码不匹配就停，不要模糊套用。时钟对比复用 `rm-time-check`，不并跑，不手动重复下发。
+先用本轮完整读回核对本次构建的 Debug / Release HEX：校验记录长度、校验和、地址范围、重叠和结束记录，按数据记录指定的地址逐字节比较。段间空洞不属于 HEX 写入内容，不用 BIN 填充值判定；匹配只证明 HEX 覆盖范围一致，不证明全片一致。格式错误或两版均不匹配就停，不自动烧录。
+
+`run.py` 会在 `/tmp/rm-bench.*` 构建原版但不运行，另用新构建目录做隔离版。核对 `shadow.diff` 仅包括指定设备和下列隔离、统计变更；源码不匹配就停，不要模糊套用。时钟对比复用 `rm-time-check`，不并跑，不手动重复下发。
 
 | 环节 | 什么才算有证据 |
 |---|---|

@@ -16,6 +16,7 @@ namespace auto_aim
       fire_spent_ = false;
       fire_speed_hist_.clear();
       fire_decel_hist_.clear();
+      aim_id_ = -1;
     }
     invalidated_ = false;
     confirmation_ = Confirmation::idle;
@@ -27,7 +28,7 @@ namespace auto_aim
   Plan Planner::plan(std::optional<Target> observation, double bullet_speed, double gimbal_yaw)
   {
     const auto plan_time = now();
-    if (!observation || !observation->ekf_x().allFinite() || !std::isfinite(gimbal_yaw) ||
+    if (!observation || observation->tentative || !observation->ekf_x().allFinite() || !std::isfinite(gimbal_yaw) ||
         !std::isfinite(bullet_speed) || (last_plan_t_ && plan_time <= *last_plan_t_))
     {
       invalidate_track();
@@ -51,12 +52,13 @@ namespace auto_aim
     const double flight_time = tools::Trajectory(bullet_speed, min_dist, 0.0).fly_time;
     target.predict(flight_time);
 
+    aim_id_ = select_armor(target.armor_xyza_list());
     Trajectory traj;
     AimResult aim;
     try
     {
-      aim = aim_point(target, bullet_speed);
-      traj = make_trajectory(target, aim.yaw_pitch(0), bullet_speed);
+      aim = aim_point(target, bullet_speed, aim_id_);
+      traj = make_trajectory(target, aim.yaw_pitch(0), bullet_speed, aim_id_);
     }
     catch (const std::exception & e)
     {

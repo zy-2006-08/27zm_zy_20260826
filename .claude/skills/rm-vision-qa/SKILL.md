@@ -23,8 +23,12 @@ description: Mac 通过有线 SSH 对无显示器 Linux 小电脑做无弹、无
 
 ```bash
 Q=.claude/skills/rm-vision-qa/qa.py
-python3 -B "$Q" prepare "$HOST" --sn "$SN" --port "$PORT" --grid "$COLS" "$ROWS" "$MM" --fps 60
+python3 -B "$Q" prepare "$HOST" --sn "$SN" --port "$PORT" --trt-project "$PROJECT" --grid "$COLS" "$ROWS" "$MM" --fps 60
 ```
+
+Jetson 视觉工况的 `PROJECT` 是已确认的远端工程绝对路径。只读核对模型并复制 `assets/yolov8_fp16.engine` 到临时目录；缺引擎、编译缺 TensorRT 或运行后端不符时停止，不回退 CPU。只测棋盘同时去掉 `--port` 和 `--trt-project`；x86 CPU 验收去掉 `--trt-project`。更新工具后重新 prepare，不复用旧采集会话。
+
+视觉工况只在每轮临时配置中将 `enemy_color` 固定为 `--color`，不改正式配置、不改串口状态。报告分别列出实际推理后端、台架板色及与电控敌色不一致的对齐帧数（含预热）。不一致时整轮不通过，固定板色结果只说明视觉观测，不能替代正式自动选色链路验证。
 
 `D` 为打印的本地会话路径，含版本快照、构建日志、配置和会话 SHA256。检查配置、临时 `overlay` 和 `build.log`；相机 SN 自动选择不等于内外参自动配套。用 `configs/AutoAim.yaml` 实际参数，不是 `Calibration.yaml`。CPU/OpenVINO 结果不代表 TensorRT。远端仅在专用 `/tmp/rm-qa.*` 下构建；模型和日志按项目保密要求保管。断联先确认任务退出，未经同意不要删除文件。
 

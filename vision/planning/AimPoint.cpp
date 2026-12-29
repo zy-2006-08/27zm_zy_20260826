@@ -24,10 +24,26 @@ namespace auto_aim
     return armors[nearest];
   }
 
-  Planner::AimResult Planner::aim_point(const Target & target, double bullet_speed) const
+  int Planner::select_armor(const std::vector<Eigen::Vector4d> & armors) const
   {
-    // 每个轨迹采样点按自己的时刻选板，取值而不是保留临时列表里的引用。
-    const Eigen::Vector4d point = nearest_armor(target.armor_xyza_list());
+    if (armors.empty()) return -1;
+    size_t nearest = 0;
+    for (size_t i = 1; i < armors.size(); ++i)
+      if (armors[i].head<2>().norm() < armors[nearest].head<2>().norm()) nearest = i;
+    // 保留上一轮选中的板，只有另一块板明显更近才换，避免两块板距离接近时逐帧来回跳。
+    constexpr double kSwitchMargin = 0.05;  // m
+    if (aim_id_ >= 0 && aim_id_ < static_cast<int>(armors.size()) &&
+        armors[nearest].head<2>().norm() + kSwitchMargin >= armors[aim_id_].head<2>().norm())
+      return aim_id_;
+    return static_cast<int>(nearest);
+  }
+
+  Planner::AimResult Planner::aim_point(const Target & target, double bullet_speed, int armor_id) const
+  {
+    const auto armors = target.armor_xyza_list();
+    // 选板编号由 plan 按整轮锁定，轨迹各采样点只按自己的时刻更新同一块板的预测位置。
+    const Eigen::Vector4d point =
+      armor_id >= 0 && armor_id < static_cast<int>(armors.size()) ? armors[armor_id] : nearest_armor(armors);
     auto azim = std::atan2(point.y(), point.x());
     auto bullet_traj = tools::Trajectory(bullet_speed, point.head<2>().norm(), point.z());
     if (bullet_traj.unsolvable) throw std::runtime_error("Unsolvable bullet trajectory!");

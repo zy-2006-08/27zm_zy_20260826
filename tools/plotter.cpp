@@ -11,7 +11,7 @@ namespace tools
     socket_ = ::socket(AF_INET, SOCK_DGRAM, 0);//UDP
 
     destination_.sin_family = AF_INET;
-    destination_.sin_port = ::htons(port);
+    destination_.sin_port = htons(port);
     destination_.sin_addr.s_addr = ::inet_addr(host.c_str());
   }
 
@@ -21,6 +21,6 @@ namespace tools
   {
     std::lock_guard<std::mutex> lock(mutex_);
     auto data = json.dump();
-    ::sendto(socket_, data.c_str(), data.length(), 0, reinterpret_cast<sockaddr *>(&destination_), sizeof(destination_));
+    ::sendto(socket_, data.c_str(), data.length(), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&destination_), sizeof(destination_));
   }
 }  // namespace tools

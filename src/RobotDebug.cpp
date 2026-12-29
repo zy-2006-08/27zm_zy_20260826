@@ -105,7 +105,7 @@ namespace robot_debug
 
   void draw_target(
     cv::Mat & img, const auto_aim::Solver & solver, const auto_aim::Target & target,
-    const Eigen::Quaterniond & q, const std::optional<Eigen::Vector4d> & aim)
+    const Eigen::Quaterniond & q, std::uint64_t frame, const std::optional<AimSnapshot> & aim)
   {
     draw_motion(img, solver, target);
     std::vector<Eigen::Vector4d> armor_xyza_list = target.armor_xyza_list();
@@ -117,7 +117,7 @@ namespace robot_debug
 
     // 淡蓝框是跟踪结果，红框是最近一次完成的规划结果。
     if (!aim) return;
-    const auto & aim_xyza = *aim;
+    const auto & aim_xyza = aim->xyza;
     auto image_points = solver.reproject_armor(aim_xyza.head(3), aim_xyza[3], target.armor_type, target.name);
     tools::draw_points(img, image_points, {0, 0, 255});
 
@@ -133,11 +133,13 @@ namespace robot_debug
     tools::logger()->info(
       "PROBE gp={:.2f} ekf=({:.4f},{:.4f},{:.4f},a={:.2f}) aim=({:.4f},{:.4f},{:.4f},a={:.2f}) "
       "d_ekf_aim=({:.4f},{:.4f},{:.4f}) vyaw={:.3f} r={:.3f} last_id={} "
-      "cx={:.3f} cy={:.3f} vx={:.3f} vy={:.3f} v={:.3f} v_lat={:.3f} v_rad={:.3f}",
+      "cx={:.3f} cy={:.3f} vx={:.3f} vy={:.3f} v={:.3f} v_lat={:.3f} v_rad={:.3f} "
+      "frame={} aim_frame={} cmd_seq={} same_frame={}",
       gp, estimate(0), estimate(1), estimate(2), estimate(3) * 57.2958,
       aim_xyza(0), aim_xyza(1), aim_xyza(2), aim_xyza(3) * 57.2958,
       aim_xyza(0) - estimate(0), aim_xyza(1) - estimate(1), aim_xyza(2) - estimate(2),
       ekx(7), ekx(8), target.last_id,
-      ekx(0), ekx(2), ekx(1), ekx(3), std::hypot(ekx(1), ekx(3)), v_lat, v_rad);
+      ekx(0), ekx(2), ekx(1), ekx(3), std::hypot(ekx(1), ekx(3)), v_lat, v_rad,
+      frame, aim->frame, aim->cmd_seq, frame == aim->frame ? 1 : 0);
   }
 }  // namespace robot_debug

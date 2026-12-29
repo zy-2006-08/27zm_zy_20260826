@@ -67,6 +67,7 @@ namespace auto_aim
     private:
     std::uint64_t track_id_ = 0;
     bool invalidated_ = false;
+    int aim_id_ = -1;
     std::optional<std::chrono::steady_clock::time_point> last_plan_t_;
     void begin_track(std::uint64_t id);
     struct AimResult
@@ -75,9 +76,10 @@ namespace auto_aim
       Eigen::Vector4d xyza;
     };
     static const Eigen::Vector4d & nearest_armor(const std::vector<Eigen::Vector4d> & armors);
-    AimResult aim_point(const Target & target, double bullet_speed) const;
+    int select_armor(const std::vector<Eigen::Vector4d> & armors) const;
+    AimResult aim_point(const Target & target, double bullet_speed, int armor_id) const;
     AimResult outpost_aim(const Target & target, double bullet_speed) const;
-    Trajectory make_trajectory(Target target, double yaw0, double bullet_speed) const;
+    Trajectory make_trajectory(Target target, double yaw0, double bullet_speed, int armor_id) const;
     struct AxisCommand
     {
       float angle, velocity, acceleration;

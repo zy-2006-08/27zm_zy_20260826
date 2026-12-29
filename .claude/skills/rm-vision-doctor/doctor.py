@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+import progress
+
 HERE = Path(__file__).resolve().parent
 SKILLS = HERE.parent
 
@@ -106,6 +108,8 @@ def linux_checks(log):
 
 
 def accept():
+    start = progress.snapshot()
+    progress.begin(progress.FOLDER, start, 'offline')
     out = Path(tempfile.mkdtemp(prefix='vision-accept-', dir=Path.cwd().parent))
     print('验收目录：', out, flush=True)
     rev = subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD'], text=True).strip()
@@ -150,6 +154,12 @@ a{{color:#006b69}} pre{{white-space:pre-wrap;overflow-wrap:anywhere}}</style>
 <p>本地编译包含工作区新文件。仅打包 Git 跟踪文件的工具不包含未跟踪文件，请核对 status.txt。</p>
 <h2>证据</h2><p>{links}</p></html>''', encoding='utf-8')
     print(result, report)
+    current = progress.snapshot()
+    progress.record(progress.FOLDER, start, 'offline', 'pass' if ok else 'fail', report, result)
+    progress.publish(current)
+    if current != start:
+        print('验收期间工作区发生变化，结果不能代表当前版本，请复测。')
+        return 1
     return 0 if ok else 1
 
 
@@ -158,16 +168,38 @@ if __name__ == '__main__':
     actions = parser.add_subparsers(dest='action', required=True)
     actions.add_parser('offline')
     actions.add_parser('accept', help='本机完整离线验收，在仓库旁新建报告目录')
+    actions.add_parser('progress', help='查看本地进度，不接设备').add_argument('--rig', default='')
+    for action in ('begin', 'record', 'discard'):
+        field = actions.add_parser(action, help='仅登记现场轮次，不启动设备')
+        field.add_argument('item', choices=[k for k in progress.ITEMS if k != 'offline'])
+        field.add_argument('--rig', required=True, help='本车、相机和安装版本的本地代号')
+        if action == 'record':
+            field.add_argument('status', choices=progress.STATUS)
+            field.add_argument('evidence', type=Path)
+            field.add_argument('--note', required=True, help='实测、依据和下一步')
     report = actions.add_parser('replay')
     report.add_argument('log', type=Path)
     report.add_argument('output', type=Path)
     report.add_argument('--commit', required=True, help='运行仿真时的视觉版本')
     args = parser.parse_args()
-    if args.action in ('offline', 'accept'):
-        if Path.cwd().resolve() != SKILLS.parent.parent:
-            parser.error('请在视觉仓库根目录运行')
-        if args.action == 'accept':
-            sys.exit(accept())
-        offline()
-    else:
+    if args.action == 'replay':
         replay(args.log, args.output, args.commit)
+    elif Path.cwd().resolve() != SKILLS.parent.parent:
+        parser.error('请在视觉仓库根目录运行')
+    elif args.action == 'offline':
+        offline()
+    elif args.action == 'accept':
+        sys.exit(accept())
+    else:
+        try:
+            current = progress.snapshot()
+            if args.action == 'begin':
+                progress.begin(progress.FOLDER, current, args.item, args.rig)
+            elif args.action == 'discard':
+                progress.discard(progress.FOLDER, args.item, args.rig)
+            elif args.action == 'record':
+                progress.finish(progress.FOLDER, current, args.item, args.status,
+                                args.evidence, args.note, args.rig)
+            progress.publish(current, args.rig)
+        except (ValueError, OSError, KeyError) as exc:
+            parser.error(str(exc))

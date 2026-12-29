@@ -7,8 +7,44 @@ from unittest.mock import patch
 import sys
 
 import doctor
+import progress
 sys.path.insert(0, str(doctor.SKILLS.parents[1] / 'devTools'))
 from snapshot_files import snapshot
+
+
+class FieldReportTest(unittest.TestCase):
+    def test_resume_requires_matching_round_and_verdict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            version = dict(branch='work', commit='abc', digest='v1')
+            result = base / 'result.json'
+            plan = base / 'plan.json'
+            def finish(v):
+                progress.finish(base, v, 'board', 'pass', result, '单点复核', 'A')
+
+            progress.begin(base, version, 'board', 'A')
+            self.assertIn('未完成', progress.summary(base, version, 'A'))
+            with self.assertRaises(ValueError):
+                progress.begin(base, version, 'camera', 'A')
+            plan.write_text('{"case":"static"}')
+            result.write_text('{"status":"PASS"}')
+            with self.assertRaises(ValueError):
+                finish(version)
+            plan.write_text('{"case":"board"}')
+            result.write_text('{"status":"INCOMPLETE"}')
+            with self.assertRaises(ValueError):
+                finish(version)
+            result.write_text('{"status":"PASS"}')
+            with self.assertRaises(ValueError):
+                finish(dict(version, branch='other'))
+            finish(version)
+            self.assertIn('单点复核', progress.summary(base, version, 'A'))
+            self.assertIn('需复测', progress.summary(base, dict(version, commit='def'), 'A'))
+            progress.begin(base, version, 'board', 'A')
+            progress.discard(base, 'board', 'A')
+            self.assertIn('已作废', progress.summary(base, version, 'A'))
+            with self.assertRaises(ValueError):
+                finish(version)
 
 
 class AcceptanceTest(unittest.TestCase):

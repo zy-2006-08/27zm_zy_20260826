@@ -232,8 +232,18 @@ int main(int argc, char ** argv)
     bad.points.pop_back();
     check(tr.test_track(invalid, start).empty() && !bad.pose_valid && tr.state() == "lost",
           "missing corner invalidates a reused pose and prevents track creation");
-    for (int i = 1; i <= 4; ++i) acquire(tr, start + i * 20ms);
+    Planner startup(config);
+    for (int i = 1; i <= 4; ++i)
+    {
+      const auto candidate = acquire(tr, start + i * 20ms);
+      if (candidate.empty()) return 1;
+      const auto plan = sample(startup, candidate.front(), i * 20);
+      check(tr.state() == "detecting" && !plan.control && !plan.fire, "tentative track cannot command the gimbal");
+    }
     const auto steady = acquire(tr, start + 100ms);
+    if (steady.empty()) return 1;
+    const auto confirmed = sample(startup, steady.front(), 100);
+    check(tr.state() == "tracking" && confirmed.control && !confirmed.fire, "first confirmed frame starts without fire");
     bad.points.push_back({std::numeric_limits<float>::quiet_NaN(), 21});
     const auto gap = tr.test_track(invalid, start + 120ms);
     check(!steady.empty() && !gap.empty() && !bad.pose_valid && tr.state() == "temp_lost" &&
@@ -489,5 +499,38 @@ int main(int argc, char ** argv)
   const auto held = sample(settling, changed, 65);
   check(held.control && !held.fire && (settling.debug_fire_gate_ & 4),
         "invalidation cannot cancel an active switch hold");
+
+  Planner locked(config);
+  auto corner = observation(ArmorName::three);
+  corner.xyz_in_world = {3., 3.23, .3};  // 中心在 45° 方向，0/1 号板等距
+  corner.ypd_in_world = tools::xyz2ypd(corner.xyz_in_world);
+  auto tied = Target(corner, start, .23, 4, Eigen::VectorXd::Ones(11));
+  const auto base = sample(locked, tied, 0);
+  const double held_angle = locked.debug_xyza[3];
+  const int held_id = ((std::lround(held_angle / (CV_PI / 2)) % 4) + 4) % 4;
+  auto nudge_a = tied;
+  state(nudge_a)[6] = 0.03;  // 0 号板近约 1cm
+  const auto plan_a = sample(locked, nudge_a, 5);
+  const double angle_a = locked.debug_xyza[3];
+  auto nudge_b = tied;
+  state(nudge_b)[6] = -0.03;  // 1 号板近约 1cm
+  const auto plan_b = sample(locked, nudge_b, 10);
+  const double angle_b = locked.debug_xyza[3];
+  const double plate_offset = held_id * CV_PI / 2;
+  check(base.control && plan_a.control && plan_b.control &&
+        std::abs(tools::limit_rad(angle_a - (0.03 + plate_offset))) < 1e-6 &&
+        std::abs(tools::limit_rad(angle_b - (-0.03 + plate_offset))) < 1e-6,
+        "near-tied plates keep the locked aim plate");
+
+  auto far = tied;
+  state(far)[6] = held_id == 0 ? -0.35 : 0.35;  // 另一块板近约 12cm
+  const auto switched_far = sample(locked, far, 15);
+  const auto far_armors = far.armor_xyza_list();
+  size_t far_nearest = 0;
+  for (size_t i = 1; i < far_armors.size(); ++i)
+    if (far_armors[i].head<2>().norm() < far_armors[far_nearest].head<2>().norm()) far_nearest = i;
+  check(switched_far.control &&
+        std::abs(tools::limit_rad(locked.debug_xyza[3] - far_armors[far_nearest][3])) < 1e-6,
+        "clearly nearer plate switches the locked aim plate");
   return failures ? 1 : 0;
 }

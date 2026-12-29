@@ -2,6 +2,7 @@
 #include <fmt/core.h>  //字符串格式化
 
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <chrono>              // C++ 的时间库
@@ -104,12 +105,18 @@ int main(int argc, char * argv[])
                                            // 火控决策：判断当前枪口是不是对准了，对准了才置 fire = true。
 
   // 容量为 1 只保证读到最新值，不保证这个值还新鲜。
-  tools::ThreadSafeQueue<std::optional<auto_aim::Target>, true> target_queue(1);
-  target_queue.push(std::nullopt);
+  // 帧号和目标一起入队，避免规划线程读到下一帧的编号。
+  struct FrameTarget
+  {
+    std::optional<auto_aim::Target> target;
+    std::uint64_t frame;
+  };
+  tools::ThreadSafeQueue<FrameTarget, true> target_queue(1);
+  target_queue.push({std::nullopt, 0});
   TargetPublication<> publication;
 
   // 反向信箱只传已完成的调试快照。先放空值，首帧绘图不用等规划线程。
-  tools::ThreadSafeQueue<std::optional<Eigen::Vector4d>, true> debug_aim_queue(1);
+  tools::ThreadSafeQueue<std::optional<robot_debug::AimSnapshot>, true> debug_aim_queue(1);
   debug_aim_queue.push(std::nullopt);
 
   // ============================================================================
@@ -136,10 +143,12 @@ int main(int argc, char * argv[])
     auto next_clock_log = t0 + 2s;
     frame_timing::Time last_invalidation{};
     uint16_t last_bullet_count = 0;
+    std::uint64_t cmd_seq = 0;
 
     while (!quit)
     {
-      auto target = target_queue.front();  // 只读不弹出，同一观测可能用多轮。
+      auto sample = target_queue.front();  // 只读不弹出，同一观测可能用多轮。
+      auto & target = sample.target;
       // 单格信箱可能跳过中间的空帧，不能因此跳过失效通知。
       const auto invalidation = publication.invalidated();
       if (invalidation != last_invalidation) planner.invalidate_track();
@@ -225,23 +234,23 @@ int main(int argc, char * argv[])
       }
       if (!plan.control) send();
       if (plan.control)
-        debug_aim_queue.push(planner.debug_xyza);
+      {
+        ++cmd_seq;
+        debug_aim_queue.push(robot_debug::AimSnapshot{planner.debug_xyza, sample.frame, cmd_seq});
+      }
       else
         debug_aim_queue.push(std::nullopt);
 
-      // ===== CMDPROBE (临时诊断, 可整段删除) =====
-      // 每 4 次有效请求记录一次。gs 是本轮开始时的反馈快照，不是这次写入的回执。
+      // 每次有效请求都记，新增的三条用 debug，避免额外触发 info 刷盘。gs 不是写入回执。
       //   cmd_p = 请求 pitch(度, 电控约定 负=抬头)   gs_p = 反馈 pitch(度, 视觉约定 正=抬头)
       //   两者应满足 gs_p ≈ -cmd_p。cmd_pv / cmd_pa 为速度/加速度前馈(度/s, 度/s^2)。
-      {
-        static int cmd_cnt = 0;
-        if (plan.control && (++cmd_cnt % 4 == 0))
-          tools::logger()->info(
-            "CMDPROBE cmd_p={:.2f} cmd_pv={:.1f} cmd_pa={:.0f} cmd_y={:.2f} cmd_yv={:.1f} gs_p={:.2f} gs_y={:.2f} fire={}",
-            tx_pitch * 57.2958f, tx_pitch_vel * 57.2958f, tx_pitch_acc * 57.2958f, plan.yaw * 57.2958f,
-            plan.yaw_vel * 57.2958f, gs.pitch, gs.yaw, plan.fire ? 1 : 0);
-      }
-      // ===== /CMDPROBE =====
+      if (plan.control)
+        tools::logger()->log(
+          cmd_seq % 4 == 0 ? spdlog::level::info : spdlog::level::debug,
+          "CMDPROBE cmd_p={:.2f} cmd_pv={:.1f} cmd_pa={:.0f} cmd_y={:.2f} cmd_yv={:.1f} gs_p={:.2f} gs_y={:.2f} fire={} "
+          "frame={} cmd_seq={}",
+          tx_pitch * 57.2958f, tx_pitch_vel * 57.2958f, tx_pitch_acc * 57.2958f, plan.yaw * 57.2958f,
+          plan.yaw_vel * 57.2958f, gs.pitch, gs.yaw, plan.fire ? 1 : 0, sample.frame, cmd_seq);
       const bool bullet_count_increased = gs.bullet_count > last_bullet_count;
       last_bullet_count = gs.bullet_count;
 
@@ -295,13 +304,14 @@ int main(int argc, char * argv[])
         if (now >= next_clock_log)
         {
           next_clock_log = now + 2s;
-          if (!frame_timing::fresh(now, gs.received_at) || !gs.has_pose_time)
+          const auto latest = gimbal.state();
+          if (!frame_timing::fresh(frame_timing::Clock::now(), latest.received_at) || !latest.has_pose_time)
             tools::logger()->warn("[时钟对比] 没有新鲜的 V2 姿态");
-          else if (!gs.mapped_pose_at)
+          else if (!latest.mapped_pose_at)
             tools::logger()->info("[时钟对比] 暂无有效换算，等待足够的低延迟应答");
           else
             tools::logger()->info("[时钟对比] 序号 {}，收包比估算的读取时刻晚 {:.3f} ms，往返 {:.3f} ms，电控走时偏差 {:.1f} ppm",
-              gs.pose_seq, tools::delta_time(gs.received_at, *gs.mapped_pose_at) * 1e3, gs.sync_rtt_us / 1e3, gs.sync_drift_ppm);
+              latest.pose_seq, tools::delta_time(latest.received_at, *latest.mapped_pose_at) * 1e3, latest.sync_rtt_us / 1e3, latest.sync_drift_ppm);
         }
         std::this_thread::sleep_for(3ms);
       }
@@ -329,6 +339,7 @@ int main(int argc, char * argv[])
     }
   });
   // 任一线程抛异常都走同一退出路径，先回收线程，再报告错误。
+  std::uint64_t frame = 0;
   while (!exiter.exit())
   try
   {
@@ -339,6 +350,7 @@ int main(int argc, char * argv[])
       std::this_thread::sleep_for(1ms);  // 无图也能响应 Ctrl+C，规划线程独立检查超时。
       continue;
     }
+    ++frame;
     const auto start = frame_timing::Clock::now();
     std::optional<Eigen::Quaterniond> pose;
     if (mapped)
@@ -355,7 +367,7 @@ int main(int argc, char * argv[])
     if (!pose || !frame_timing::fresh(aligned, t))
     {
       publication.invalidate(aligned);
-      target_queue.push(std::nullopt);
+      target_queue.push({std::nullopt, frame});
       ++dropped;
       if (aligned - last_timing_log >= 2s)
       {
@@ -413,11 +425,11 @@ int main(int argc, char * argv[])
         ++solved;
         tools::logger()->info(
           "POSEPROBE i={} d={:.4f} xyz=({:.4f},{:.4f},{:.4f}) yaw={:.2f} yawraw={:.2f} "
-          "name={} type={} conf={:.3f} cx={:.3f} cy={:.3f}",
+          "name={} type={} conf={:.3f} cx={:.3f} cy={:.3f} frame={}",
           pose_index, a.xyz_in_world.norm(), a.xyz_in_world[0], a.xyz_in_world[1], a.xyz_in_world[2],
           a.ypr_in_world[0] * 57.2958, a.yaw_raw * 57.2958,
           static_cast<int>(a.name), static_cast<int>(a.type), a.confidence,
-          a.center_norm.x, a.center_norm.y);
+          a.center_norm.x, a.center_norm.y, frame);
         break;
       }
       ++pose_index;
@@ -442,10 +454,6 @@ int main(int argc, char * argv[])
 
     float yaw_deg = ypr[0] * 180.0 / M_PI;  //弧度转度
     float pitch_deg = ypr[1] * 180.0 / M_PI;
-    float roll_deg = ypr[2] * 180.0 / M_PI;
-    // std::cout << "DK_Yaw: " << yaw_deg << std::endl;
-    // std::cout << "DK_Pitch: " << pitch_deg << std::endl;
-    if (yaw_deg == 0 || pitch_deg == 0) std::cout << "shit" << std::endl;
     //     在图上写字，方便你在窗口里直接看到云台角度。
     // fmt::format("rb_Yaw {:.2f}", yaw_deg)：生成字符串，比如 "rb_Yaw 12.35"。
     // {40, 40}：位置，图像坐标 (x=40, y=40)。图像坐标原点在左上角，x 往右，y 往下（不是数学里的左下原点，这点常搞错）。所以 (40,40) 是左上角附近。第二行 y=80，往下 40 像素。
@@ -455,13 +463,13 @@ int main(int argc, char * argv[])
 
     if (!targets.empty())
     {
-      target_queue.push(targets.front());
-      robot_debug::draw_target(img, solver, targets.front(), q, debug_aim_queue.front());
+      target_queue.push({targets.front(), frame});
+      robot_debug::draw_target(img, solver, targets.front(), q, frame, debug_aim_queue.front());
     }
     else
     {
       // 丢失目标后清空信箱，避免规划线程继续使用上次的目标。
-      target_queue.push(std::nullopt);
+      target_queue.push({std::nullopt, frame});
     }
 
     cv::resize(img, img, {}, 0.5, 0.5);  // 显示时缩小图片尺寸

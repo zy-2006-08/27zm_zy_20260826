@@ -26,6 +26,7 @@ def apply(overlay: Path):
     robot = edit(main, [
         ('#include <chrono>', '#include "Metrics.hpp"\n#include <chrono>'),
         ('io::Camera camera(config_path);', 'quality::Recorder recorder;\n  io::Camera camera(config_path);'),
+        ('int aligned_count = 0,', 'int color_mismatch = 0;\n  int aligned_count = 0,'),
         ('++dropped; ++missed;', '++dropped; ++missed;\n      recorder.rejected(t, timing);'),
         (detect, f'''const auto detect_start = frame_timing::Clock::now();
     {detect}
@@ -34,7 +35,10 @@ def apply(overlay: Path):
     const auto match_count = std::count_if(armors.begin(), armors.end(), quality::expected);
     quality::sample = {{}};
     {track}
-    const auto track_end = frame_timing::Clock::now();'''),
+    const auto track_end = frame_timing::Clock::now();
+    if ((track_state.enemy_color == 0 ? auto_aim::red : auto_aim::blue) != quality::color) ++color_mismatch;'''),
+        ('if (plan_thread.joinable()) plan_thread.join();', '''if (plan_thread.joinable()) plan_thread.join();
+  std::printf("\\nQA_COLOR checked=%d mismatch=%d\\n", aligned_count, color_mismatch);'''),
         ('const auto tracked = frame_timing::Clock::now();', '''const auto tracked = frame_timing::Clock::now();
     const bool expected_lock = !targets.empty() && tracker.state() == "tracking" &&
       targets.front().name == quality::name && quality::sample.selected;

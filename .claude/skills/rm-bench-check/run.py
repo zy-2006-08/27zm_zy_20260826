@@ -11,20 +11,72 @@ from shadow import bundle, HERE
 
 TIME = HERE.parent / 'rm-time-check'
 FW = Path('../twitch_gimbal').resolve()
+FLASH_BASE = 0x08000000
+FLASH_SIZE = 1024 * 1024
+
+
+def check_branch(repo, branch):
+    allowed = ('feat/gimbal-time-sync',)
+    if repo != FW:
+        allowed += ('refactor/aim-planner', 'refactor/vision-simplified')
+    if branch not in allowed:
+        raise ValueError(f'{repo.name} 分支 {branch or "HEAD"} 不符，先核对版本：{allowed}')
 
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def compare_hex(image, board):
+    # objcopy 的 BIN 会填充段间空洞；只有 HEX 的数据记录指定了要写入的字节。
+    covered = bytearray(FLASH_SIZE)
+    base = count = 0
+    match = True
+    eof = has_start = False
+    for number, line in enumerate(image.splitlines(), 1):
+        where = f'HEX 第 {number} 行'
+        if eof or not re.fullmatch(rb':(?:[0-9a-fA-F]{2}){5,260}', line):
+            raise ValueError(f'{where} 格式错误或结束后仍有记录')
+        record = bytes.fromhex(line[1:].decode('ascii'))
+        size, address, kind = record[0], int.from_bytes(record[1:3], 'big'), record[3]
+        data = record[4:-1]
+        if len(data) != size or sum(record) % 256:
+            raise ValueError(f'{where} 长度或校验和错误')
+        if kind == 0 and size:
+            start = base + address - FLASH_BASE
+            end = start + size
+            if start < 0 or end > FLASH_SIZE or address + size > 0x10000:
+                raise ValueError(f'{where} 数据地址越界')
+            if any(covered[start:end]):
+                raise ValueError(f'{where} 数据地址重叠')
+            covered[start:end] = b'\x01' * size
+            count += size
+            if board[start:end] != data:
+                match = False
+        elif kind == 4 and address == 0 and size == 2:
+            base = int.from_bytes(data, 'big') << 16
+        elif kind == 5 and address == 0 and size == 4 and not has_start:
+            has_start = True  # 入口地址是元数据，不是 Flash 数据。
+        elif kind == 1 and address == 0 and size == 0:
+            eof = True
+        else:
+            raise ValueError(f'{where} 记录非法或不支持')
+    if not eof or not count:
+        raise ValueError('HEX 缺少结束记录或有效数据')
+    return match, count
+
+
 def verify_board(dump, build):
-    if not dump.is_file() or dump.stat().st_size != 1048576:
+    if not dump.is_file() or dump.stat().st_size != FLASH_SIZE:
         raise ValueError('需要本次从 0x08000000 读回的完整 1 MiB Flash 文件')
     board = dump.read_bytes()
+    if len(board) != FLASH_SIZE:
+        raise ValueError('Flash 读回文件长度发生变化')
     for mode in ('Debug', 'Release'):
-        image = (build / mode / 'twitch_gimbal.bin').read_bytes()
-        if image and board.startswith(image):
-            return f'{mode} 固件镜像范围逐字节一致，镜像 SHA256={hashlib.sha256(image).hexdigest()}'
+        image = (build / mode / 'twitch_gimbal.hex').read_bytes()
+        match, count = compare_hex(image, board)
+        if match:
+            return f'{mode} HEX 数据地址逐字节一致（{count} 字节），HEX SHA256={hashlib.sha256(image).hexdigest()}'
     raise ValueError('板端读回与本次两份固件均不一致；停止，禁止自动烧录')
 
 
@@ -71,8 +123,7 @@ def main():
             print(repo, file=f, flush=True)
             sp.run(['git', 'status', '-sb'], cwd=repo, stdout=f, check=True)
             sp.run(['git', 'rev-parse', 'HEAD'], cwd=repo, stdout=f, check=True)
-            if sp.check_output(['git', 'branch', '--show-current'], cwd=repo, text=True).strip() != 'feat/gimbal-time-sync':
-                raise ValueError('分支不符，先检查代码版本')
+            check_branch(repo, sp.check_output(['git', 'branch', '--show-current'], cwd=repo, text=True).strip())
     sp.run(['bash', HERE / 'firmware.sh', FW, out / 'fw'], check=True)
     if args.devices:
         match = verify_board(args.readback, out / 'fw/build')

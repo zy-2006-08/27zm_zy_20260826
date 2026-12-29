@@ -29,6 +29,9 @@ add_test(NAME YoloV8Input COMMAND testYoloV8)
 add_executable(testPlannerState devTools/testPlannerState.cpp)
 target_link_libraries(testPlannerState ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
 add_test(NAME PlannerState COMMAND testPlannerState)
+add_executable(testYawReplay devTools/testYawReplay.cpp)
+target_link_libraries(testYawReplay ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
+add_test(NAME YawReplay COMMAND testYawReplay)
 add_executable(testPublication devTools/testPublication.cpp)
 target_compile_options(testPublication PRIVATE -UNDEBUG)
 target_link_libraries(testPublication pthread)
@@ -51,7 +54,7 @@ cmake -S . -B build -DWITH_RERUN=OFF -DUSE_TENSORRT=OFF
 cmake --build build -j3 --target checkAutoAim
 (cd build && ./checkAutoAim ../configs/AutoAim.yaml)
 echo 'RM_PASS config'
-cmake --build build -j3 --target rb_auto_aim_debug rm_sim rm_board testPreviewValidation testPlannerState testPublication testWriteDiagnostics \
+cmake --build build -j3 --target rb_auto_aim_debug rm_sim rm_board testPreviewValidation testPlannerState testYawReplay testPublication testWriteDiagnostics \
     capture detect_test calibrate_input test{ArmorIdentity,YoloV8,CameraClock,CameraTiming,ClockSync,GimbalFrameParser,PoseHistory,FrameTiming}
 echo 'RM_PASS build'
 cd build
